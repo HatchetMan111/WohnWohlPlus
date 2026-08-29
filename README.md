@@ -1,0 +1,151 @@
+# Care-OS
+
+Lokaler Angehörigen-Wächter & Bewegungsprofil-Dienst für ältere Menschen im
+eigenen Zuhause. Läuft vollständig lokal in einem LXC-Container auf Proxmox,
+ohne Cloud-Abhängigkeit. Nutzt passive Sensoren (Bewegung, Tür, Bett) statt
+Kamera – über Home Assistant **und/oder** direkt per MQTT.
+
+**Diese Version (MVP) deckt Feature 1 ab:** Bewegungsprofile lernen und bei
+Abweichungen die Familie per Telegram benachrichtigen – z.B. "keine
+morgendliche Aktivität" oder "auffällig häufige nächtliche Bad-Besuche".
+Die Sturzerkennungs-/Notruf-Kette (Feature 2) ist als nächste Ausbaustufe
+architektonisch vorbereitet, siehe [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Installation
+
+Auf dem Proxmox-Host als root:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/care-os.sh)"
+```
+
+> **Vor dem ersten Einsatz:** In diesem Repo ist `HatchetMan111/WohnWohlPlus` ein
+> Platzhalter. Ersetze ihn in `ct/care-os.sh` (Variable `APP_REPO` und
+> `INSTALL_SCRIPT_URL`) sowie in diesem README durch deinen tatsächlichen
+> GitHub-Benutzernamen/Repo-Namen, sobald du das Repo veröffentlicht hast.
+
+Das erstellt einen Debian-12-LXC (Standard: 2 vCPU, 2 GB RAM, 8 GB Disk,
+`onboot: 1`), installiert Care-OS darin und richtet es als systemd-Service
+ein. Am Ende zeigt das Script die Web-UI-URL an.
+
+### Optionen (vor dem Aufruf als Umgebungsvariable setzen)
+
+| Variable         | Default        | Bedeutung                          |
+|-------------------|----------------|-------------------------------------|
+| `CTID`             | nächste freie ID | Container-ID                      |
+| `CT_CORES`         | `2`            | vCPUs                               |
+| `CT_MEMORY`        | `2048`         | RAM in MB                           |
+| `CT_DISK_GB`       | `8`            | Disk in GB                          |
+| `CT_STORAGE`       | `local-lvm`    | Proxmox-Storage für den Container   |
+| `CT_BRIDGE`        | `vmbr0`        | Netzwerk-Bridge                     |
+| `CONTAINER_TZ`     | `Europe/Berlin`| Zeitzone (wichtig für die Aufsteh-/Nacht-Checks!) |
+| `CAREOS_WEB_PORT`  | `8099`         | Web-UI-Port                         |
+
+Beispiel mit mehr Ressourcen und eigener CTID:
+
+```bash
+CTID=150 CT_MEMORY=4096 bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/care-os.sh)"
+```
+
+## Ersteinrichtung nach der Installation
+
+1. **Sensoren anbinden:** In `/opt/care-os/.env` (im Container) je nach
+   Setup eintragen:
+   - Home Assistant: `CAREOS_HA_URL` + `CAREOS_HA_TOKEN` (Long-Lived Access
+     Token unter *HA-Profil → Sicherheit → Langlebige Zugangs-Token*)
+   - MQTT/Zigbee2MQTT direkt (auch ohne HA nutzbar): `CAREOS_MQTT_HOST` etc.
+   - Danach: `systemctl restart care-os`
+2. **Telegram-Benachrichtigung:** Bot über [@BotFather](https://t.me/BotFather)
+   anlegen, Token in `CAREOS_TELEGRAM_TOKEN`, eigene Chat-ID in
+   `CAREOS_TELEGRAM_CHAT_IDS` (mehrere kommagetrennt möglich).
+3. **Web-UI öffnen** (`http://<Container-IP>:8099`) → *Einstellungen* →
+   Person anlegen → Sensoren zuordnen (HA-`entity_id` bzw. MQTT-Topic).
+
+## Update
+
+Das Host-Script erneut mit derselben `CTID` ausführen – bestehende
+Container werden erkannt, nicht neu angelegt; im Container läuft dann
+`git pull` + Service-Neustart, die `.env` bleibt unangetastet:
+
+```bash
+CTID=<deine-ctid> bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/care-os.sh)"
+```
+
+Alternativ direkt im Container:
+
+```bash
+pct exec <ctid> -- bash -c "cd /opt/care-os && git pull && systemctl restart care-os"
+```
+
+## Deinstallation
+
+```bash
+pct stop <ctid>
+pct destroy <ctid>
+```
+
+## Fehlersuche
+
+```bash
+pct exec <ctid> -- systemctl status care-os
+pct exec <ctid> -- journalctl -u care-os -n 100 --no-pager
+```
+
+Installationsfehler mit vollem Trace erneut nachvollziehen:
+
+```bash
+pct exec <ctid> -- bash -x /tmp/care-os-install.sh
+```
+
+## Testprotokoll
+
+**In dieser Entwicklungsumgebung verifiziert** (kein echter Proxmox-Host
+verfügbar):
+- `python -m pytest app/tests/` → 12/12 Tests grün (Baseline-Lernen,
+  Morgen-Alert inkl. Dedupe, Nacht-Bad-Frequenz-Warnung, MQTT-Payload-Parsing)
+- App-Start ohne konfigurierte Sensoren, `/healthz`, `/`, `/settings`,
+  `/person/{id}` → alle HTTP 200
+- Web-Formulare (Person/Sensor anlegen) end-to-end gegen laufenden Server
+  getestet
+- `bash -n` + `shellcheck -S warning` auf beiden Install-Skripten → sauber
+- `systemd-analyze verify` auf der Unit-Datei → keine Syntaxfehler
+
+**Vom Nutzer auf dem echten Proxmox-Host zu verifizieren** (bitte Ausgabe
+zurückmelden, falls etwas abweicht):
+
+```bash
+# 1) Installation
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/care-os.sh)"
+# erwartet: Ausgabe endet mit "[ OK ] Care-OS-Setup abgeschlossen" + URL
+
+# 2) Web-UI im Browser öffnen (URL aus Schritt 1), /settings sollte laden
+
+# 3) Reboot-Test
+pct reboot <ctid>
+sleep 20
+pct exec <ctid> -- systemctl is-active care-os     # erwartet: "active"
+curl -sf http://<Container-IP>:8099/healthz         # erwartet: {"status":"ok","app":"care-os"}
+```
+
+## Projektstruktur
+
+```
+care-os/
+├── ct/care-os.sh                 # Host-Script: LXC erstellen + Install anstoßen
+├── install/care-os-install.sh    # Läuft im Container: Deps, App, systemd
+├── systemd/care-os.service
+├── app/
+│   ├── main.py                   # FastAPI-Entrypoint
+│   ├── core/                     # Config, DB, Scheduler
+│   ├── adapters/                 # SensorBackend-Interface, HA- & MQTT-Adapter
+│   ├── models/                   # SQLModel-Tabellen
+│   ├── services/                 # RoutineEngine, Notifier
+│   ├── api/                      # FastAPI-Routen
+│   ├── web/                      # Jinja2-Templates + CSS
+│   └── tests/
+└── docs/ARCHITECTURE.md
+```
+
+## Lizenz
+
+MIT, siehe [LICENSE](LICENSE).

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Übersicht – Care-OS{% endblock %}
+{% block content %}
+
+{% if not cards %}
+  <div class="empty-state">
+    <p>Noch niemand angelegt.</p>
+    <p><a href="/settings">Jetzt eine Person und ihre Sensoren einrichten →</a></p>
+  </div>
+{% else %}
+  <div class="card-grid">
+    {% for c in cards %}
+      <a class="person-card" href="/person/{{ c.person.id }}">
+        <div class="status-ring {{ c.severity }}">
+          <div class="status-dot {{ c.severity }}"></div>
+        </div>
+        <h2>{{ c.person.name }}</h2>
+        <div class="meta">{{ c.device_count }} Sensor{{ 'en' if c.device_count != 1 else '' }}</div>
+        {% if c.open_alerts %}
+          <ul class="alert-list">
+            {% for a in c.open_alerts[:2] %}
+              <li class="alert-item {{ a.severity.value if a.severity is not string else a.severity }}">
+                {{ a.message }}
+                <span class="alert-time">{{ a.created_at.strftime('%d.%m. %H:%M') }} Uhr</span>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <div class="meta" style="margin-top:14px;">Alles wie erwartet.</div>
+        {% endif %}
+      </a>
+    {% endfor %}
+  </div>
+{% endif %}
+
+{% endblock %}

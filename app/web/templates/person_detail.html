@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{{ person.name }} – Care-OS{% endblock %}
+{% block content %}
+
+<p><a href="/">← Übersicht</a></p>
+<h2 style="font-family: var(--font-display); font-weight: 400;">{{ person.name }}</h2>
+
+<div class="form-panel">
+  <h3>Bewegungsprofil (Werktage)</h3>
+  <div class="baseline-bars">
+    {% for v in baseline_weekday %}
+      <div class="bar" style="height: {{ v if v > 2 else 2 }}%;" title="{{ loop.index0 }}:00 Uhr – {{ v }}%"></div>
+    {% endfor %}
+  </div>
+  <div style="display:flex; gap:2px; margin-top:2px;">
+    {% for v in baseline_weekday %}
+      <div class="bar-label" style="flex:1;">{{ loop.index0 if loop.index0 % 3 == 0 else '' }}</div>
+    {% endfor %}
+  </div>
+  <p class="meta">Anteil der letzten Tage mit erkannter Aktivität, je Stunde. Baut sich mit der Zeit auf.</p>
+</div>
+
+<div class="form-panel">
+  <h3>Sensoren</h3>
+  <table>
+    <tr><th>Name</th><th>Raum</th><th>Art</th><th>Backend</th><th>Zuletzt gesehen</th></tr>
+    {% for d in devices %}
+      <tr>
+        <td>{{ d.name }}</td><td>{{ d.room }}</td><td>{{ d.kind.value }}</td>
+        <td>{{ d.backend.value }}</td><td>{{ d.last_seen_at or "–" }}</td>
+      </tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="form-panel">
+  <h3>Verlauf</h3>
+  {% if not alerts %}
+    <p class="meta">Noch keine Hinweise erzeugt.</p>
+  {% endif %}
+  <ul class="alert-list">
+    {% for a in alerts %}
+      <li class="alert-item {{ a.severity.value if a.severity is not string else a.severity }}">
+        {{ a.message }}
+        <span class="alert-time">
+          {{ a.created_at.strftime('%d.%m. %H:%M') }} Uhr
+          {% if a.acknowledged_at %} · bestätigt von {{ a.acknowledged_by }}{% endif %}
+        </span>
+        {% if not a.acknowledged_at %}
+          <form class="inline" method="post" action="/alert/{{ a.id }}/ack">
+            <button type="submit" style="margin-top:8px;">Als gesehen markieren</button>
+          </form>
+        {% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+</div>
+
+{% endblock %}

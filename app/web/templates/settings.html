@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Einstellungen – Care-OS{% endblock %}
+{% block content %}
+
+<div class="form-panel">
+  <h3>Neue Person</h3>
+  <form method="post" action="/settings/person">
+    <label for="name">Name</label>
+    <input type="text" id="name" name="name" required placeholder="z.B. Opa Karl">
+    <label for="expected_wake_hour">Übliche Aufstehzeit</label>
+    <div style="display:flex; gap:8px;">
+      <input type="number" name="expected_wake_hour" min="0" max="23" value="7" style="width:80px;">
+      <input type="number" name="expected_wake_minute" min="0" max="59" value="0" style="width:80px;">
+    </div>
+    <button type="submit">Person anlegen</button>
+  </form>
+</div>
+
+<div class="form-panel">
+  <h3>Neuer Sensor</h3>
+  <form method="post" action="/settings/device">
+    <label for="person_id">Person</label>
+    <select name="person_id" required>
+      {% for p in people %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+    </select>
+    <label for="name">Name</label>
+    <input type="text" name="name" required placeholder="z.B. Bewegung Flur">
+    <label for="room">Raum</label>
+    <input type="text" name="room" required placeholder="z.B. Flur">
+    <label for="kind">Art</label>
+    <select name="kind">
+      {% for k in device_kinds %}<option value="{{ k.value }}">{{ k.value }}</option>{% endfor %}
+    </select>
+    <label for="backend">Backend</label>
+    <select name="backend">
+      {% for b in backend_types %}<option value="{{ b.value }}">{{ b.value }}</option>{% endfor %}
+    </select>
+    <label for="external_id">Externe ID</label>
+    <input type="text" name="external_id" required
+           placeholder="HA: binary_sensor.flur_bewegung – MQTT: zigbee2mqtt/flur_pir">
+    <button type="submit">Sensor anlegen</button>
+  </form>
+</div>
+
+<div class="form-panel">
+  <h3>Übersicht</h3>
+  <table>
+    <tr><th>Person</th><th>Sensor</th><th>Raum</th><th>Art</th><th>Backend</th><th>Externe ID</th></tr>
+    {% for d in devices %}
+      {% set owner = people | selectattr('id', 'equalto', d.person_id) | list | first %}
+      <tr>
+        <td>{{ owner.name if owner else "–" }}</td>
+        <td>{{ d.name }}</td><td>{{ d.room }}</td><td>{{ d.kind.value }}</td>
+        <td>{{ d.backend.value }}</td><td><code>{{ d.external_id }}</code></td>
+      </tr>
+    {% endfor %}
+  </table>
+</div>
+
+{% endblock %}

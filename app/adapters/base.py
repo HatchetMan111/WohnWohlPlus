@@ -1,0 +1,63 @@
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Awaitable, Callable, Optional
+
+
+@dataclass
+class SensorEvent:
+    """Normalisiertes Event, unabhaengig davon ob es von Home Assistant
+    oder direkt per MQTT kam. Die Routine Engine kennt nur diese Form."""
+
+    external_id: str  # HA entity_id oder MQTT-Topic
+    state: str
+    occurred_at: datetime
+
+
+@dataclass
+class DiscoveredEntity:
+    """Ein vom Backend gefundenes, noch nicht zugeordnetes Geraet - fuer
+    die Einrichtungs-UI, in der man Sensoren einer Person/Raum zuweist."""
+
+    external_id: str
+    friendly_name: str
+    domain: str  # z.B. "binary_sensor", oder bei MQTT der Topic-Praefix
+
+
+EventCallback = Callable[[SensorEvent], Awaitable[None]]
+
+
+class SensorBackend(ABC):
+    """Gemeinsames Interface fuer alle Sensor-Quellen. Die Engines
+    arbeiten ausschliesslich gegen dieses Interface, nie gegen HA- oder
+    MQTT-spezifischen Code - dadurch bleibt 'mit HA oder standalone'
+    tatsaechlich austauschbar statt zwei getrennte Codepfade."""
+
+    name: str = "base"
+
+    @abstractmethod
+    async def connect(self) -> None:
+        """Verbindung aufbauen. Muss bei Fehlschlag eine Exception werfen,
+        nicht still fehlschlagen - der Aufrufer kuemmert sich um Retry/Log."""
+
+    @abstractmethod
+    async def disconnect(self) -> None:
+        ...
+
+    @abstractmethod
+    async def listen(self, on_event: EventCallback) -> None:
+        """Blockierend (in eigenem Task laufend): ruft on_event() fuer
+        jedes eingehende, relevante Sensor-Event auf."""
+
+    @abstractmethod
+    async def discover_entities(self) -> list[DiscoveredEntity]:
+        """Liste verfuegbarer Sensoren fuer die Einrichtungs-UI."""
+
+    async def call_service(self, *args, **kwargs) -> None:
+        """Optionaler Hook fuer aktive Aktionen (Licht an, Tuer auf etc.).
+        Wird in der aktuellen MVP-Version (Feature 1) nicht benoetigt,
+        ist aber die Erweiterungsstelle fuer die Notruf-Eskalationskette
+        (Feature 2, geplant fuer eine spaetere Version)."""
+        raise NotImplementedError(
+            f"{self.name}-Backend unterstuetzt aktuell keine call_service()-Aktionen"
+        )
