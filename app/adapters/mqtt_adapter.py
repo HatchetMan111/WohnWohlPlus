@@ -8,7 +8,7 @@ import aiomqtt
 
 from app.adapters.base import DiscoveredEntity, EventCallback, SensorBackend, SensorEvent
 
-logger = logging.getLogger("care-os.adapters.mqtt")
+logger = logging.getLogger("wohnwohlplus.adapters.mqtt")
 
 # Zigbee2MQTT-typische Keys, die auf Bewegung/Kontakt hindeuten.
 STATE_KEYS = ("occupancy", "contact", "presence", "state")

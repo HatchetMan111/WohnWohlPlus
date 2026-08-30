@@ -14,7 +14,7 @@ __all__ = [
 
 
 def build_backends(settings: Settings) -> list[SensorBackend]:
-    """Baut die Liste aktiver Backends gemaess CAREOS_BACKEND_MODE
+    """Baut die Liste aktiver Backends gemaess WWP_BACKEND_MODE
     ('home_assistant', 'mqtt' oder 'both'). Beide Backends laufen parallel
     und liefern in dasselbe normalisierte SensorEvent-Format - Geraete
     werden ueber ihre external_id (HA entity_id bzw. MQTT-Topic) in der
@@ -27,7 +27,7 @@ def build_backends(settings: Settings) -> list[SensorBackend]:
             backends.append(HomeAssistantBackend(settings.ha_base_url, settings.ha_token))
         elif mode == "home_assistant":
             raise ValueError(
-                "CAREOS_BACKEND_MODE=home_assistant erfordert CAREOS_HA_URL und CAREOS_HA_TOKEN"
+                "WWP_BACKEND_MODE=home_assistant erfordert WWP_HA_URL und WWP_HA_TOKEN"
             )
 
     if mode in ("mqtt", "both"):
@@ -42,6 +42,6 @@ def build_backends(settings: Settings) -> list[SensorBackend]:
                 )
             )
         elif mode == "mqtt":
-            raise ValueError("CAREOS_BACKEND_MODE=mqtt erfordert CAREOS_MQTT_HOST")
+            raise ValueError("WWP_BACKEND_MODE=mqtt erfordert WWP_MQTT_HOST")
 
     return backends

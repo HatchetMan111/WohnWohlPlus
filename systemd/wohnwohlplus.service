@@ -1,25 +1,25 @@
 [Unit]
-Description=Care-OS - Angehoerigen-Waechter & Bewegungsprofil-Dienst
+Description=WohnWohlPlus - Angehoerigen-Waechter & Bewegungsprofil-Dienst
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=care-os
-Group=care-os
-WorkingDirectory=/opt/care-os
-EnvironmentFile=-/opt/care-os/.env
-ExecStart=/opt/care-os/.venv/bin/python -m app.main
+User=wohnwohlplus
+Group=wohnwohlplus
+WorkingDirectory=/opt/wohnwohlplus
+EnvironmentFile=-/opt/wohnwohlplus/.env
+ExecStart=/opt/wohnwohlplus/.venv/bin/python -m app.main
 Restart=always
 RestartSec=5
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=care-os
+SyslogIdentifier=wohnwohlplus
 
 # Haertung, ohne den Datenzugriff im eigenen Verzeichnis zu blockieren
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/opt/care-os/data
+ReadWritePaths=/opt/wohnwohlplus/data
 PrivateTmp=true
 
 [Install]

@@ -1,4 +1,4 @@
-# Care-OS
+# WohnWohlPlus
 
 Lokaler Angehörigen-Wächter & Bewegungsprofil-Dienst für ältere Menschen im
 eigenen Zuhause. Läuft vollständig lokal in einem LXC-Container auf Proxmox,
@@ -11,21 +11,36 @@ morgendliche Aktivität" oder "auffällig häufige nächtliche Bad-Besuche".
 Die Sturzerkennungs-/Notruf-Kette (Feature 2) ist als nächste Ausbaustufe
 architektonisch vorbereitet, siehe [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+> ⚠️ **Wichtiger Hinweis**
+>
+> WohnWohlPlus ist ein privates, selbst betriebenes Hobby-/Community-Projekt
+> und **kein zugelassenes Medizinprodukt und kein zertifiziertes
+> Hausnotrufsystem**. Alle Auswertungen basieren auf statistischen
+> Bewegungsmustern, nicht auf medizinischem Fachwissen – Alerts sind
+> **Hinweise, keine Diagnosen** und können durch Sensorausfälle, WLAN-/
+> Stromausfälle, Fehlkonfiguration oder Softwarefehler ausbleiben oder
+> verzögert eintreffen. Verlasst euch bei akuten Notfällen **immer**
+> zusätzlich auf den regulären Notruf (in Deutschland: **112**) und nicht
+> allein auf diese Software. Nutzung auf eigene Verantwortung; die
+> Betreiber:innen des jeweiligen Setups sind dafür verantwortlich, dass die
+> beobachtete Person über die Überwachung informiert ist bzw. dieser
+> zugestimmt hat.
+
 ## Installation
 
 Auf dem Proxmox-Host als root:
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/care-os.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/wohnwohlplus.sh)"
 ```
 
 > **Vor dem ersten Einsatz:** In diesem Repo ist `HatchetMan111/WohnWohlPlus` ein
-> Platzhalter. Ersetze ihn in `ct/care-os.sh` (Variable `APP_REPO` und
+> Platzhalter. Ersetze ihn in `ct/wohnwohlplus.sh` (Variable `APP_REPO` und
 > `INSTALL_SCRIPT_URL`) sowie in diesem README durch deinen tatsächlichen
 > GitHub-Benutzernamen/Repo-Namen, sobald du das Repo veröffentlicht hast.
 
 Das erstellt einen Debian-12-LXC (Standard: 2 vCPU, 2 GB RAM, 8 GB Disk,
-`onboot: 1`), installiert Care-OS darin und richtet es als systemd-Service
+`onboot: 1`), installiert WohnWohlPlus darin und richtet es als systemd-Service
 ein. Am Ende zeigt das Script die Web-UI-URL an.
 
 ### Optionen (vor dem Aufruf als Umgebungsvariable setzen)
@@ -39,25 +54,25 @@ ein. Am Ende zeigt das Script die Web-UI-URL an.
 | `CT_STORAGE`       | `local-lvm`    | Proxmox-Storage für den Container   |
 | `CT_BRIDGE`        | `vmbr0`        | Netzwerk-Bridge                     |
 | `CONTAINER_TZ`     | `Europe/Berlin`| Zeitzone (wichtig für die Aufsteh-/Nacht-Checks!) |
-| `CAREOS_WEB_PORT`  | `8099`         | Web-UI-Port                         |
+| `WWP_WEB_PORT`  | `8099`         | Web-UI-Port                         |
 
 Beispiel mit mehr Ressourcen und eigener CTID:
 
 ```bash
-CTID=150 CT_MEMORY=4096 bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/care-os.sh)"
+CTID=150 CT_MEMORY=4096 bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/wohnwohlplus.sh)"
 ```
 
 ## Ersteinrichtung nach der Installation
 
-1. **Sensoren anbinden:** In `/opt/care-os/.env` (im Container) je nach
+1. **Sensoren anbinden:** In `/opt/wohnwohlplus/.env` (im Container) je nach
    Setup eintragen:
-   - Home Assistant: `CAREOS_HA_URL` + `CAREOS_HA_TOKEN` (Long-Lived Access
+   - Home Assistant: `WWP_HA_URL` + `WWP_HA_TOKEN` (Long-Lived Access
      Token unter *HA-Profil → Sicherheit → Langlebige Zugangs-Token*)
-   - MQTT/Zigbee2MQTT direkt (auch ohne HA nutzbar): `CAREOS_MQTT_HOST` etc.
-   - Danach: `systemctl restart care-os`
+   - MQTT/Zigbee2MQTT direkt (auch ohne HA nutzbar): `WWP_MQTT_HOST` etc.
+   - Danach: `systemctl restart wohnwohlplus`
 2. **Telegram-Benachrichtigung:** Bot über [@BotFather](https://t.me/BotFather)
-   anlegen, Token in `CAREOS_TELEGRAM_TOKEN`, eigene Chat-ID in
-   `CAREOS_TELEGRAM_CHAT_IDS` (mehrere kommagetrennt möglich).
+   anlegen, Token in `WWP_TELEGRAM_TOKEN`, eigene Chat-ID in
+   `WWP_TELEGRAM_CHAT_IDS` (mehrere kommagetrennt möglich).
 3. **Web-UI öffnen** (`http://<Container-IP>:8099`) → *Einstellungen* →
    Person anlegen → Sensoren zuordnen (HA-`entity_id` bzw. MQTT-Topic).
 
@@ -68,13 +83,13 @@ Container werden erkannt, nicht neu angelegt; im Container läuft dann
 `git pull` + Service-Neustart, die `.env` bleibt unangetastet:
 
 ```bash
-CTID=<deine-ctid> bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/care-os.sh)"
+CTID=<deine-ctid> bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/wohnwohlplus.sh)"
 ```
 
 Alternativ direkt im Container:
 
 ```bash
-pct exec <ctid> -- bash -c "cd /opt/care-os && git pull && systemctl restart care-os"
+pct exec <ctid> -- bash -c "cd /opt/wohnwohlplus && git pull && systemctl restart wohnwohlplus"
 ```
 
 ## Deinstallation
@@ -87,14 +102,14 @@ pct destroy <ctid>
 ## Fehlersuche
 
 ```bash
-pct exec <ctid> -- systemctl status care-os
-pct exec <ctid> -- journalctl -u care-os -n 100 --no-pager
+pct exec <ctid> -- systemctl status wohnwohlplus
+pct exec <ctid> -- journalctl -u wohnwohlplus -n 100 --no-pager
 ```
 
 Installationsfehler mit vollem Trace erneut nachvollziehen:
 
 ```bash
-pct exec <ctid> -- bash -x /tmp/care-os-install.sh
+pct exec <ctid> -- bash -x /tmp/wohnwohlplus-install.sh
 ```
 
 ## Testprotokoll
@@ -115,25 +130,25 @@ zurückmelden, falls etwas abweicht):
 
 ```bash
 # 1) Installation
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/care-os.sh)"
-# erwartet: Ausgabe endet mit "[ OK ] Care-OS-Setup abgeschlossen" + URL
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/wohnwohlplus.sh)"
+# erwartet: Ausgabe endet mit "[ OK ] WohnWohlPlus-Setup abgeschlossen" + URL
 
 # 2) Web-UI im Browser öffnen (URL aus Schritt 1), /settings sollte laden
 
 # 3) Reboot-Test
 pct reboot <ctid>
 sleep 20
-pct exec <ctid> -- systemctl is-active care-os     # erwartet: "active"
-curl -sf http://<Container-IP>:8099/healthz         # erwartet: {"status":"ok","app":"care-os"}
+pct exec <ctid> -- systemctl is-active wohnwohlplus     # erwartet: "active"
+curl -sf http://<Container-IP>:8099/healthz         # erwartet: {"status":"ok","app":"wohnwohlplus"}
 ```
 
 ## Projektstruktur
 
 ```
-care-os/
-├── ct/care-os.sh                 # Host-Script: LXC erstellen + Install anstoßen
-├── install/care-os-install.sh    # Läuft im Container: Deps, App, systemd
-├── systemd/care-os.service
+wohnwohlplus/
+├── ct/wohnwohlplus.sh                 # Host-Script: LXC erstellen + Install anstoßen
+├── install/wohnwohlplus-install.sh    # Läuft im Container: Deps, App, systemd
+├── systemd/wohnwohlplus.service
 ├── app/
 │   ├── main.py                   # FastAPI-Entrypoint
 │   ├── core/                     # Config, DB, Scheduler

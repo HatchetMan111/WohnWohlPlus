@@ -7,7 +7,7 @@ import aiohttp
 
 from app.adapters.base import DiscoveredEntity, EventCallback, SensorBackend, SensorEvent
 
-logger = logging.getLogger("care-os.adapters.ha")
+logger = logging.getLogger("wohnwohlplus.adapters.ha")
 
 # Domains, die fuer die Bewegungs-/Praesenz-Auswertung relevant sind.
 RELEVANT_DOMAINS = {"binary_sensor", "device_tracker", "sensor"}
@@ -65,7 +65,7 @@ class HomeAssistantBackend(SensorBackend):
         """Verbindet sich per WebSocket, authentifiziert sich und
         abonniert state_changed-Events. Reconnect mit Backoff bei
         Verbindungsabbruch, damit ein kurzer HA-Neustart nicht den
-        gesamten Care-OS-Dienst zum Absturz bringt."""
+        gesamten WohnWohlPlus-Dienst zum Absturz bringt."""
         backoff = 2
         while not self._stop:
             try:
@@ -120,7 +120,7 @@ class HomeAssistantBackend(SensorBackend):
                 # Check-Logik rechnet in lokalen Wanduhrzeiten (z.B.
                 # "7 Uhr aufstehen"). Der Container muss daher auf die
                 # Zeitzone des Haushalts gesetzt sein (macht das Install-
-                # Script automatisch, siehe install/care-os-install.sh).
+                # Script automatisch, siehe install/wohnwohlplus-install.sh).
                 await on_event(
                     SensorEvent(
                         external_id=entity_id,

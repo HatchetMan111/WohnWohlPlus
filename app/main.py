@@ -15,7 +15,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
-logger = logging.getLogger("care-os")
+logger = logging.getLogger("wohnwohlplus")
 
 _runtime: CareOsRuntime | None = None
 
@@ -31,13 +31,13 @@ async def lifespan(app: FastAPI):
     _runtime = CareOsRuntime(settings, routine_engine)
     await _runtime.start()
 
-    logger.info("Care-OS bereit unter http://%s:%s", settings.web_host, settings.web_port)
+    logger.info("WohnWohlPlus bereit unter http://%s:%s", settings.web_host, settings.web_port)
     yield
 
     await _runtime.stop()
 
 
-app = FastAPI(title="Care-OS", lifespan=lifespan)
+app = FastAPI(title="WohnWohlPlus", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/web/static"), name="static")
 app.include_router(router)
 

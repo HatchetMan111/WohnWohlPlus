@@ -16,7 +16,7 @@ templates = Jinja2Templates(directory="app/web/templates")
 async def healthz():
     """Wird vom Install-Script nach dem Start abgefragt, um die
     Installation zu verifizieren."""
-    return {"status": "ok", "app": "care-os"}
+    return {"status": "ok", "app": "wohnwohlplus"}
 
 
 @router.get("/", response_class=HTMLResponse)

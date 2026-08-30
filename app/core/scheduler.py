@@ -11,7 +11,7 @@ from app.core.db import get_session
 from app.models import Device, Person
 from app.services.routine_engine import RoutineEngine
 
-logger = logging.getLogger("care-os.scheduler")
+logger = logging.getLogger("wohnwohlplus.scheduler")
 
 
 class CareOsRuntime:
@@ -31,7 +31,7 @@ class CareOsRuntime:
         if not self.backends:
             logger.warning(
                 "Kein Sensor-Backend konfiguriert (weder HA noch MQTT) - "
-                "Care-OS laeuft, sammelt aber keine Sensordaten."
+                "WohnWohlPlus laeuft, sammelt aber keine Sensordaten."
             )
 
         for backend in self.backends:
@@ -55,7 +55,7 @@ class CareOsRuntime:
         )
         self.ap_scheduler.start()
         logger.info(
-            "Care-OS-Runtime gestartet mit %d Backend(s), Check-Intervall %d min",
+            "WohnWohlPlus-Runtime gestartet mit %d Backend(s), Check-Intervall %d min",
             len(self.backends), self.settings.check_interval_minutes,
         )
 

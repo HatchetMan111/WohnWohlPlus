@@ -37,7 +37,7 @@
 `RoutineEngine` und `CareOsRuntime` kennen nur `SensorEvent` (normalisiert:
 `external_id`, `state`, `occurred_at`). Sie wissen nicht, ob das Event von
 Home Assistant oder direkt per MQTT kam. Beide Backends koennen gleichzeitig
-laufen (`CAREOS_BACKEND_MODE=both`) - ein `Device` wird ueber sein `backend`-
+laufen (`WWP_BACKEND_MODE=both`) - ein `Device` wird ueber sein `backend`-
 Feld und seine `external_id` eindeutig einer Quelle zugeordnet. Das erlaubt
 z.B. Bewegungsmelder direkt per Zigbee2MQTT/MQTT einzubinden, waehrend
 Tuerschloss-Status weiterhin ueber Home Assistant kommt.

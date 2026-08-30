@@ -5,7 +5,7 @@ import httpx
 
 from app.core.config import Settings
 
-logger = logging.getLogger("care-os.notifier")
+logger = logging.getLogger("wohnwohlplus.notifier")
 
 
 class Notifier(ABC):
@@ -16,8 +16,8 @@ class Notifier(ABC):
 
 class TelegramNotifier(Notifier):
     """MVP-Benachrichtigungskanal. Nutzung: Telegram-Bot ueber @BotFather
-    anlegen, Token in CAREOS_TELEGRAM_TOKEN eintragen, die eigene
-    Chat-ID (oder mehrere, kommagetrennt) in CAREOS_TELEGRAM_CHAT_IDS.
+    anlegen, Token in WWP_TELEGRAM_TOKEN eintragen, die eigene
+    Chat-ID (oder mehrere, kommagetrennt) in WWP_TELEGRAM_CHAT_IDS.
     Weitere Kanaele (ntfy, E-Mail) koennen als zusaetzliche Notifier-
     Implementierungen ergaenzt und in main.py per MultiNotifier
     kombiniert werden."""
@@ -59,7 +59,7 @@ def build_notifier(settings: Settings) -> Notifier:
     if settings.telegram_bot_token and settings.telegram_chat_id_list():
         return TelegramNotifier(settings.telegram_bot_token, settings.telegram_chat_id_list())
     logger.warning(
-        "Keine Benachrichtigung konfiguriert (CAREOS_TELEGRAM_TOKEN/CAREOS_TELEGRAM_CHAT_IDS "
+        "Keine Benachrichtigung konfiguriert (WWP_TELEGRAM_TOKEN/WWP_TELEGRAM_CHAT_IDS "
         "fehlen) - Alerts werden nur geloggt und im Dashboard angezeigt."
     )
     return NullNotifier()

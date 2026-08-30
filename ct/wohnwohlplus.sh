@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# care-os.sh
+# wohnwohlplus.sh
 # Laeuft AUF DEM PROXMOX-HOST. Erstellt einen LXC-Container und installiert
-# darin Care-OS. Einzeiler:
-#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/care-os.sh)"
+# darin WohnWohlPlus. Einzeiler:
+#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/wohnwohlplus.sh)"
 #
 # Erneutes Ausfuehren mit derselben CTID aktualisiert eine bestehende
 # Installation (git pull + Service-Neustart), statt einen zweiten
@@ -13,10 +13,10 @@ set -euo pipefail
 
 # ---------------------------------------------------------------------------
 # Konfiguration (per Umgebungsvariable VOR dem Aufruf ueberschreibbar), z.B.:
-#   CTID=150 CT_MEMORY=4096 bash -c "$(curl -fsSL .../care-os.sh)"
+#   CTID=150 CT_MEMORY=4096 bash -c "$(curl -fsSL .../wohnwohlplus.sh)"
 # ---------------------------------------------------------------------------
 CTID="${CTID:-}"                       # leer = naechste freie ID automatisch
-CT_HOSTNAME="${CT_HOSTNAME:-care-os}"
+CT_HOSTNAME="${CT_HOSTNAME:-wohnwohlplus}"
 CT_CORES="${CT_CORES:-2}"
 CT_MEMORY="${CT_MEMORY:-2048}"         # MB
 CT_SWAP="${CT_SWAP:-512}"              # MB
@@ -29,10 +29,10 @@ CONTAINER_TZ="${CONTAINER_TZ:-Europe/Berlin}"
 
 APP_REPO="${APP_REPO:-https://github.com/HatchetMan111/WohnWohlPlus.git}"
 APP_REF="${APP_REF:-main}"
-WEB_PORT="${CAREOS_WEB_PORT:-8099}"
-INSTALL_SCRIPT_URL="${INSTALL_SCRIPT_URL:-https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/${APP_REF}/install/care-os-install.sh}"
+WEB_PORT="${WWP_WEB_PORT:-8099}"
+INSTALL_SCRIPT_URL="${INSTALL_SCRIPT_URL:-https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/${APP_REF}/install/wohnwohlplus-install.sh}"
 
-LOG_FILE="/tmp/care-os-host-install.log"
+LOG_FILE="/tmp/wohnwohlplus-host-install.log"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
 # ---------------------------------------------------------------------------
@@ -81,8 +81,17 @@ fi
 # ---------------------------------------------------------------------------
 # 2) Container-Template sicherstellen
 # ---------------------------------------------------------------------------
-TEMPLATE_FILE="$(pveam list "${CT_TEMPLATE_STORAGE}" 2>/dev/null | awk -v n="${CT_TEMPLATE_NAME}" '$1 ~ n {print $1; exit}')"
-if [[ -z "${TEMPLATE_FILE}" ]]; then
+# WICHTIG: `pveam list <storage>` liefert in Spalte 1 bereits die volle
+# Volume-ID im Format "<storage>:vztmpl/<dateiname>" (z.B.
+# "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"), NICHT nur den
+# Dateinamen. Wird das direkt weiterverwendet, entsteht beim pct-create-
+# Aufruf weiter unten ein doppelt praefigierter, ungueltiger Pfad wie
+# "local:vztmpl/local:vztmpl/...". Deshalb hier zuerst die volle Volume-ID
+# ermitteln (aus `pveam list`, falls schon vorhanden, oder nach dem
+# Download selbst zusammensetzen) und erst danach sauber auf den reinen
+# Dateinamen reduzieren.
+TEMPLATE_VOLID="$(pveam list "${CT_TEMPLATE_STORAGE}" 2>/dev/null | awk -v n="${CT_TEMPLATE_NAME}" '$1 ~ n {print $1; exit}')"
+if [[ -z "${TEMPLATE_VOLID}" ]]; then
   msg_info "Debian-12-Template nicht gefunden, aktualisiere Template-Liste und lade es herunter"
   pveam update >/dev/null
   TEMPLATE_TO_DOWNLOAD="$(pveam available --section system | awk -v n="${CT_TEMPLATE_NAME}" '$0 ~ n {print $2; exit}')"
@@ -91,10 +100,26 @@ if [[ -z "${TEMPLATE_FILE}" ]]; then
     exit 1
   fi
   pveam download "${CT_TEMPLATE_STORAGE}" "${TEMPLATE_TO_DOWNLOAD}"
-  TEMPLATE_FILE="${TEMPLATE_TO_DOWNLOAD}"
-  msg_ok "Template heruntergeladen: ${TEMPLATE_FILE}"
+  TEMPLATE_VOLID="${CT_TEMPLATE_STORAGE}:vztmpl/${TEMPLATE_TO_DOWNLOAD}"
+  msg_ok "Template heruntergeladen: ${TEMPLATE_VOLID}"
 else
-  msg_ok "Template bereits vorhanden: ${TEMPLATE_FILE}"
+  msg_ok "Template bereits vorhanden: ${TEMPLATE_VOLID}"
+fi
+# Reinen Dateinamen extrahieren (alles nach dem letzten "/"), damit der
+# pct-create-Aufruf unten ihn wieder korrekt mit "<storage>:vztmpl/" vor
+# anstellen kann - unabhaengig davon, aus welchem der beiden Zweige oben
+# TEMPLATE_VOLID stammt.
+TEMPLATE_FILE="${TEMPLATE_VOLID##*/}"
+
+# Sicherheitscheck: die zusammengebaute Volume-ID muss exakt so in
+# `pveam list` auftauchen - sonst lieber jetzt mit klarer Meldung
+# abbrechen statt mit Proxmox' kryptischer "unable to parse"-Fehlermeldung
+# bei pct create.
+EXPECTED_VOLID="${CT_TEMPLATE_STORAGE}:vztmpl/${TEMPLATE_FILE}"
+if ! pveam list "${CT_TEMPLATE_STORAGE}" 2>/dev/null | awk '{print $1}' | grep -qxF "${EXPECTED_VOLID}"; then
+  msg_error "Template-Volume-ID '${EXPECTED_VOLID}' nicht in 'pveam list ${CT_TEMPLATE_STORAGE}' gefunden."
+  msg_error "Bitte manuell pruefen: pveam list ${CT_TEMPLATE_STORAGE}"
+  exit 1
 fi
 
 # ---------------------------------------------------------------------------
@@ -138,15 +163,15 @@ fi
 # ---------------------------------------------------------------------------
 # 4) Installations-Script im Container ausfuehren
 # ---------------------------------------------------------------------------
-msg_info "Fuehre Care-OS-Installation im Container aus"
+msg_info "Fuehre WohnWohlPlus-Installation im Container aus"
 pct exec "${CTID}" -- bash -c "
   set -e
   export APP_REPO='${APP_REPO}'
   export APP_REF='${APP_REF}'
-  export CAREOS_WEB_PORT='${WEB_PORT}'
+  export WWP_WEB_PORT='${WEB_PORT}'
   export CONTAINER_TZ='${CONTAINER_TZ}'
-  curl -fsSL '${INSTALL_SCRIPT_URL}' -o /tmp/care-os-install.sh
-  bash /tmp/care-os-install.sh
+  curl -fsSL '${INSTALL_SCRIPT_URL}' -o /tmp/wohnwohlplus-install.sh
+  bash /tmp/wohnwohlplus-install.sh
 "
 msg_ok "Installations-Script im Container abgeschlossen"
 
@@ -164,11 +189,11 @@ fi
 
 echo
 echo "############################################################"
-msg_ok "Care-OS-Setup abgeschlossen"
+msg_ok "WohnWohlPlus-Setup abgeschlossen"
 echo "  Container-ID : ${CTID}"
 echo "  Hostname     : ${CT_HOSTNAME}"
 echo "  Web-UI       : http://${CT_IP}:${WEB_PORT}"
 echo "  Container betreten: pct enter ${CTID}"
-echo "  Logs         : pct exec ${CTID} -- journalctl -u care-os -f"
-echo "  Konfiguration: pct exec ${CTID} -- nano /opt/care-os/.env"
+echo "  Logs         : pct exec ${CTID} -- journalctl -u wohnwohlplus -f"
+echo "  Konfiguration: pct exec ${CTID} -- nano /opt/wohnwohlplus/.env"
 echo "############################################################"

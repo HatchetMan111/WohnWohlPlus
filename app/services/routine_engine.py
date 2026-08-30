@@ -16,7 +16,7 @@ from app.models import (
 )
 from app.services.notifier import Notifier
 
-logger = logging.getLogger("care-os.routine_engine")
+logger = logging.getLogger("wohnwohlplus.routine_engine")
 
 NIGHT_START_HOUR = 22  # 22:00
 NIGHT_END_HOUR = 6     # 06:00

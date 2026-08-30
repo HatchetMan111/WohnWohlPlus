@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# care-os-install.sh
+# wohnwohlplus-install.sh
 # Laeuft INNERHALB des LXC-Containers (als root). Wird vom Host-Script
-# ct/care-os.sh per `pct exec` bzw. direkt per curl|bash aufgerufen.
+# ct/wohnwohlplus.sh per `pct exec` bzw. direkt per curl|bash aufgerufen.
 #
 # Idempotent: kann beliebig oft erneut ausgefuehrt werden (Update-Pfad).
 #
@@ -13,12 +13,12 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 APP_REPO="${APP_REPO:-https://github.com/HatchetMan111/WohnWohlPlus.git}"
 APP_REF="${APP_REF:-main}"
-APP_DIR="${APP_DIR:-/opt/care-os}"
-APP_USER="${APP_USER:-care-os}"
-WEB_PORT="${CAREOS_WEB_PORT:-8099}"
+APP_DIR="${APP_DIR:-/opt/wohnwohlplus}"
+APP_USER="${APP_USER:-wohnwohlplus}"
+WEB_PORT="${WWP_WEB_PORT:-8099}"
 CONTAINER_TZ="${CONTAINER_TZ:-Europe/Berlin}"
 
-LOG_FILE="/var/log/care-os-install.log"
+LOG_FILE="/var/log/wohnwohlplus-install.log"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
 # ---------------------------------------------------------------------------
@@ -135,30 +135,30 @@ msg_ok "Python-Abhaengigkeiten installiert"
 if [[ ! -f "${APP_DIR}/.env" ]]; then
   msg_info "Lege Standard-Konfiguration ${APP_DIR}/.env an"
   cat > "${APP_DIR}/.env" <<EOF
-# Care-OS Konfiguration - bitte anpassen und danach:
-#   systemctl restart care-os
-CAREOS_WEB_HOST=0.0.0.0
-CAREOS_WEB_PORT=${WEB_PORT}
-CAREOS_DATA_DIR=${APP_DIR}/data
-CAREOS_DB_PATH=${APP_DIR}/data/care-os.db
+# WohnWohlPlus Konfiguration - bitte anpassen und danach:
+#   systemctl restart wohnwohlplus
+WWP_WEB_HOST=0.0.0.0
+WWP_WEB_PORT=${WEB_PORT}
+WWP_DATA_DIR=${APP_DIR}/data
+WWP_DB_PATH=${APP_DIR}/data/wohnwohlplus.db
 
 # Sensor-Backend: home_assistant | mqtt | both
-CAREOS_BACKEND_MODE=both
+WWP_BACKEND_MODE=both
 
 # Home Assistant (Long-Lived Access Token: HA Profil -> Sicherheit -> Token)
-CAREOS_HA_URL=
-CAREOS_HA_TOKEN=
+WWP_HA_URL=
+WWP_HA_TOKEN=
 
 # MQTT (z.B. Zigbee2MQTT, auch ohne Home Assistant nutzbar)
-CAREOS_MQTT_HOST=
-CAREOS_MQTT_PORT=1883
-CAREOS_MQTT_USERNAME=
-CAREOS_MQTT_PASSWORD=
-CAREOS_MQTT_PREFIX=zigbee2mqtt
+WWP_MQTT_HOST=
+WWP_MQTT_PORT=1883
+WWP_MQTT_USERNAME=
+WWP_MQTT_PASSWORD=
+WWP_MQTT_PREFIX=zigbee2mqtt
 
 # Telegram-Benachrichtigung (Bot ueber @BotFather anlegen)
-CAREOS_TELEGRAM_TOKEN=
-CAREOS_TELEGRAM_CHAT_IDS=
+WWP_TELEGRAM_TOKEN=
+WWP_TELEGRAM_CHAT_IDS=
 EOF
   msg_ok ".env angelegt (bitte HA/MQTT/Telegram-Zugangsdaten ergaenzen)"
 else
@@ -171,28 +171,28 @@ chown -R "${APP_USER}:${APP_USER}" "${APP_DIR}"
 # 7) systemd-Service
 # ---------------------------------------------------------------------------
 msg_info "Richte systemd-Service ein"
-cp "${APP_DIR}/systemd/care-os.service" /etc/systemd/system/care-os.service
+cp "${APP_DIR}/systemd/wohnwohlplus.service" /etc/systemd/system/wohnwohlplus.service
 systemctl daemon-reload
-systemctl enable --quiet care-os
-systemctl restart care-os
-msg_ok "systemd-Service (care-os) aktiviert und gestartet"
+systemctl enable --quiet wohnwohlplus
+systemctl restart wohnwohlplus
+msg_ok "systemd-Service (wohnwohlplus) aktiviert und gestartet"
 
 # ---------------------------------------------------------------------------
 # 8) Verifikation
 # ---------------------------------------------------------------------------
 msg_info "Warte auf Service-Start"
 ATTEMPTS=0
-until systemctl is-active --quiet care-os || [[ $ATTEMPTS -ge 15 ]]; do
+until systemctl is-active --quiet wohnwohlplus || [[ $ATTEMPTS -ge 15 ]]; do
   sleep 1
   ATTEMPTS=$((ATTEMPTS + 1))
 done
 
-if ! systemctl is-active --quiet care-os; then
-  msg_error "Service 'care-os' ist nicht aktiv. Journal-Auszug:"
-  journalctl -u care-os -n 50 --no-pager || true
+if ! systemctl is-active --quiet wohnwohlplus; then
+  msg_error "Service 'wohnwohlplus' ist nicht aktiv. Journal-Auszug:"
+  journalctl -u wohnwohlplus -n 50 --no-pager || true
   exit 1
 fi
-msg_ok "Service laeuft (systemctl is-active: $(systemctl is-active care-os))"
+msg_ok "Service laeuft (systemctl is-active: $(systemctl is-active wohnwohlplus))"
 
 msg_info "Pruefe Web-UI (HTTP-Check auf localhost:${WEB_PORT}/healthz)"
 ATTEMPTS=0
@@ -203,7 +203,7 @@ done
 
 if ! curl -fsS "http://127.0.0.1:${WEB_PORT}/healthz" >/dev/null 2>&1; then
   msg_error "Web-UI antwortet nicht auf Port ${WEB_PORT}. Journal-Auszug:"
-  journalctl -u care-os -n 50 --no-pager || true
+  journalctl -u wohnwohlplus -n 50 --no-pager || true
   exit 1
 fi
 msg_ok "Web-UI antwortet"
@@ -214,6 +214,10 @@ echo "############################################################"
 msg_ok "Installation abgeschlossen"
 echo "  Web-UI      : http://${IP_ADDR}:${WEB_PORT}"
 echo "  Konfig-Datei: ${APP_DIR}/.env  (HA/MQTT/Telegram eintragen,"
-echo "                dann: systemctl restart care-os)"
-echo "  Logs        : journalctl -u care-os -f"
+echo "                dann: systemctl restart wohnwohlplus)"
+echo "  Logs        : journalctl -u wohnwohlplus -f"
+echo
+echo "  Hinweis: Kein Medizinprodukt/zertifiziertes Hausnotrufsystem -"
+echo "  Alerts sind statistische Hinweise, keine Diagnosen. Bei akuten"
+echo "  Notfaellen immer zusaetzlich den Notruf (112) rufen."
 echo "############################################################"
