@@ -81,7 +81,7 @@ apt-get update -qq
 msg_info "Installiere Systemabhaengigkeiten"
 apt-get install -qq -y \
   python3 python3-venv python3-pip \
-  git curl ca-certificates sqlite3 \
+  git curl ca-certificates sqlite3 tar \
   >/dev/null
 msg_ok "Systempakete installiert"
 
@@ -97,20 +97,55 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 4) App-Code holen (git clone oder, falls schon vorhanden, git pull ->
-#    das ist der Update-Pfad)
+# 4) App-Code holen (git clone, falls schon vorhanden, git pull -> das ist
+#    der Update-Pfad). Wenn 'git clone' scheitert (z.B. weil das Git-
+#    Protokoll/github.com in diesem Netzwerk blockiert oder eingeschraenkt
+#    ist, waehrend reines HTTPS per curl funktioniert - das war der
+#    urspruengliche Fehlerfall hier), wird automatisch auf einen
+#    Tarball-Download per curl von codeload.github.com ausgewichen. Das
+#    nutzt exakt den Transportweg, der zum Laden dieses Scripts bereits
+#    nachweislich funktioniert hat.
 # ---------------------------------------------------------------------------
 if [[ -d "${APP_DIR}/.git" ]]; then
   msg_info "Bestehende Installation gefunden, aktualisiere Code (git pull)"
-  git -C "${APP_DIR}" fetch --quiet origin "${APP_REF}"
-  git -C "${APP_DIR}" checkout --quiet "${APP_REF}"
-  git -C "${APP_DIR}" reset --quiet --hard "origin/${APP_REF}"
+  if ! GIT_PULL_OUTPUT=$(
+    git -C "${APP_DIR}" fetch --quiet origin "${APP_REF}" 2>&1 \
+    && git -C "${APP_DIR}" checkout --quiet "${APP_REF}" 2>&1 \
+    && git -C "${APP_DIR}" reset --quiet --hard "origin/${APP_REF}" 2>&1
+  ); then
+    msg_error "git pull fehlgeschlagen:"
+    echo "${GIT_PULL_OUTPUT}"
+    exit 1
+  fi
   msg_ok "Code aktualisiert auf $(git -C "${APP_DIR}" rev-parse --short HEAD)"
 else
-  msg_info "Klone Repository ${APP_REPO} (${APP_REF}) nach ${APP_DIR}"
   mkdir -p "${APP_DIR}"
-  git clone --quiet --branch "${APP_REF}" "${APP_REPO}" "${APP_DIR}"
-  msg_ok "Repository geklont"
+  msg_info "Klone Repository ${APP_REPO} (${APP_REF}) nach ${APP_DIR}"
+  if CLONE_OUTPUT=$(git clone --branch "${APP_REF}" "${APP_REPO}" "${APP_DIR}" 2>&1); then
+    msg_ok "Repository geklont (git)"
+  else
+    msg_error "git clone fehlgeschlagen:"
+    echo "${CLONE_OUTPUT}"
+    msg_info "Fallback: lade Code stattdessen als Tarball per curl (umgeht das Git-Protokoll)"
+
+    # "https://github.com/OWNER/REPO.git" bzw. ohne ".git" -> "OWNER/REPO"
+    OWNER_REPO="$(echo "${APP_REPO}" | sed -E 's#^https://github\.com/##; s#\.git$##')"
+    TARBALL_URL="https://codeload.github.com/${OWNER_REPO}/tar.gz/refs/heads/${APP_REF}"
+
+    rm -rf "${APP_DIR:?}"/*
+    if ! curl -fsSL "${TARBALL_URL}" -o /tmp/wohnwohlplus-src.tar.gz; then
+      msg_error "Tarball-Download ebenfalls fehlgeschlagen: ${TARBALL_URL}"
+      msg_error "Weder 'git clone' noch curl-Tarball-Download funktionieren."
+      msg_error "Bitte im Container manuell pruefen:"
+      msg_error "  curl -v https://github.com"
+      msg_error "  getent hosts github.com codeload.github.com"
+      exit 1
+    fi
+    tar -xzf /tmp/wohnwohlplus-src.tar.gz -C "${APP_DIR}" --strip-components=1
+    rm -f /tmp/wohnwohlplus-src.tar.gz
+    msg_ok "Code per Tarball geladen (kein Git-Protokoll noetig)"
+    msg_info "Hinweis: Ohne '.git'-Verzeichnis laedt ein spaeteres Update den Code komplett neu statt inkrementell per 'git pull' - bei diesem kleinen Projekt unproblematisch."
+  fi
 fi
 
 mkdir -p "${APP_DIR}/data"
