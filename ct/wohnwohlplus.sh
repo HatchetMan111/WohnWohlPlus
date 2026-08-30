@@ -166,6 +166,15 @@ fi
 msg_info "Fuehre WohnWohlPlus-Installation im Container aus"
 pct exec "${CTID}" -- bash -c "
   set -e
+  export DEBIAN_FRONTEND=noninteractive
+  # Frische Debian-12-Standardtemplates haben KEIN curl vorinstalliert -
+  # das brauchen wir aber, um ueberhaupt erst das Install-Script zu laden.
+  # Das Install-Script selbst installiert curl erst DANACH (zu spaet fuer
+  # diesen Schritt hier), daher hier separat und idempotent nachruesten.
+  if ! command -v curl >/dev/null 2>&1; then
+    apt-get update -qq
+    apt-get install -qq -y curl ca-certificates
+  fi
   export APP_REPO='${APP_REPO}'
   export APP_REF='${APP_REF}'
   export WWP_WEB_PORT='${WEB_PORT}'
