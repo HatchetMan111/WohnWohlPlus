@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime, timedelta
+from typing import Optional
 
 from sqlmodel import Session, select
 
@@ -151,6 +152,44 @@ class RoutineEngine:
             session, person, AlertType.NIGHT_BATHROOM_FREQUENCY, AlertSeverity.INFO, message
         )
 
+    async def check_device_offline(self, session: Session, person: Person, now: datetime) -> None:
+        """Prueft pro Geraet, ob seit laengerer Zeit gar kein Signal mehr
+        angekommen ist (Batterie leer, WLAN/Zigbee-Verbindung verloren).
+        Bewusst getrennt von check_morning_activity: dort geht es darum, ob
+        die PERSON aktiv war, hier darum, ob der SENSOR selbst noch
+        funktioniert - beides kann unabhaengig voneinander ausfallen, und
+        ein stiller Sensor darf nicht als 'alles ruhig' missverstanden
+        werden."""
+        devices = session.exec(
+            select(Device).where(Device.person_id == person.id, Device.enabled == True)  # noqa: E712
+        ).all()
+        threshold = timedelta(hours=self.settings.device_offline_hours)
+
+        for device in devices:
+            if device.last_seen_at:
+                reference = datetime.fromisoformat(device.last_seen_at)
+            else:
+                # Noch nie ein Signal erhalten - erst nach Ablauf der
+                # Offline-Schwelle seit Anlage als auffaellig werten, sonst
+                # wuerde jedes frisch eingerichtete Geraet sofort alarmieren.
+                reference = datetime.fromisoformat(device.created_at)
+
+            if now - reference <= threshold:
+                continue
+
+            if self._device_offline_alert_already_sent(session, device.id, now):
+                continue
+
+            message = (
+                f"{device.name} ({device.room}, {person.name}) hat seit "
+                f"{reference.strftime('%d.%m. %H:%M')} Uhr kein Signal mehr gesendet "
+                f"(> {self.settings.device_offline_hours}h). Batterie und Verbindung pruefen."
+            )
+            await self._raise_alert(
+                session, person, AlertType.DEVICE_OFFLINE, AlertSeverity.WARNING, message,
+                device_id=device.id,
+            )
+
     # ---------- interne Hilfsfunktionen ----------
 
     def _activity_since(self, session: Session, person_id: int, start: datetime, end: datetime) -> bool:
@@ -220,11 +259,30 @@ class RoutineEngine:
         ).first()
         return existing is not None
 
+    def _device_offline_alert_already_sent(
+        self, session: Session, device_id: int, now: datetime
+    ) -> bool:
+        """Wie _alert_already_sent_today, aber pro Geraet statt pro Person -
+        sonst wuerde beim zweiten offline gegangenen Geraet derselben Person
+        am selben Tag faelschlich gar kein Alert mehr ausgeloest."""
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        existing = session.exec(
+            select(Alert).where(
+                Alert.device_id == device_id,
+                Alert.type == AlertType.DEVICE_OFFLINE,
+                Alert.created_at >= day_start,
+            ).limit(1)
+        ).first()
+        return existing is not None
+
     async def _raise_alert(
         self, session: Session, person: Person, alert_type: AlertType,
-        severity: AlertSeverity, message: str,
+        severity: AlertSeverity, message: str, device_id: Optional[int] = None,
     ) -> None:
-        alert = Alert(person_id=person.id, type=alert_type, severity=severity, message=message)
+        alert = Alert(
+            person_id=person.id, type=alert_type, severity=severity,
+            message=message, device_id=device_id,
+        )
         session.add(alert)
         session.commit()
         session.refresh(alert)

@@ -64,17 +64,41 @@ CTID=150 CT_MEMORY=4096 bash -c "$(curl -fsSL https://raw.githubusercontent.com/
 
 ## Ersteinrichtung nach der Installation
 
-1. **Sensoren anbinden:** In `/opt/wohnwohlplus/.env` (im Container) je nach
+1. **Login:** Beim allerersten Setup wird automatisch ein zufälliges
+   Admin-Passwort generiert und **einmalig am Ende der Installation im
+   Terminal angezeigt** – merken oder direkt notieren, es wird danach nicht
+   erneut ausgegeben. Es steht dauerhaft in `/opt/wohnwohlplus/.env`
+   (`WWP_ADMIN_PASSWORD`), falls es verloren geht. Ohne dieses Passwort ist
+   das Dashboard komplett gesperrt (sicherer Default).
+2. **Sensoren anbinden:** In `/opt/wohnwohlplus/.env` (im Container) je nach
    Setup eintragen:
    - Home Assistant: `WWP_HA_URL` + `WWP_HA_TOKEN` (Long-Lived Access
      Token unter *HA-Profil → Sicherheit → Langlebige Zugangs-Token*)
    - MQTT/Zigbee2MQTT direkt (auch ohne HA nutzbar): `WWP_MQTT_HOST` etc.
    - Danach: `systemctl restart wohnwohlplus`
-2. **Telegram-Benachrichtigung:** Bot über [@BotFather](https://t.me/BotFather)
+3. **Telegram-Benachrichtigung:** Bot über [@BotFather](https://t.me/BotFather)
    anlegen, Token in `WWP_TELEGRAM_TOKEN`, eigene Chat-ID in
-   `WWP_TELEGRAM_CHAT_IDS` (mehrere kommagetrennt möglich).
-3. **Web-UI öffnen** (`http://<Container-IP>:8099`) → *Einstellungen* →
-   Person anlegen → Sensoren zuordnen (HA-`entity_id` bzw. MQTT-Topic).
+   `WWP_TELEGRAM_CHAT_IDS` (mehrere kommagetrennt möglich). Dieser Kanal
+   wird auch für die Watchdog-Meldungen genutzt (siehe unten).
+4. **Web-UI öffnen** (`http://<Container-IP>:8099`) → einloggen →
+   *Einstellungen* → Person anlegen → Sensoren zuordnen (HA-`entity_id`
+   bzw. MQTT-Topic).
+
+## Watchdog & Geräte-Überwachung
+
+Zwei zusätzliche Sicherheitsebenen, unabhängig von den eigentlichen
+Verhaltens-Alerts aus Feature 1 – damit "keine Alerts" nicht fälschlich
+als "alles in Ordnung" verstanden wird, wenn in Wahrheit die Technik
+ausgefallen ist:
+
+- **Geräte-Offline-Erkennung:** Meldet sich ein Sensor länger als
+  `WWP_DEVICE_OFFLINE_HOURS` (Default 24h) gar nicht mehr, kommt ein
+  eigener Alert (Batterie/Verbindung prüfen).
+- **Backend-Watchdog:** Kommt von einem ganzen Backend (Home Assistant
+  oder MQTT) länger als `WWP_BACKEND_SILENCE_HOURS` (Default 12h) gar
+  kein Event mehr an, wird die Familie separat gewarnt (Verbindung zu
+  HA/MQTT selbst könnte unterbrochen sein) – inklusive Entwarnung, sobald
+  wieder Daten ankommen.
 
 ## Update
 

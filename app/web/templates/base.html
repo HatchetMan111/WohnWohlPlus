@@ -12,6 +12,11 @@
     <nav>
       <a href="/">Übersicht</a>
       <a href="/settings">Einstellungen</a>
+      {% if request.session.get('authenticated') %}
+        <form class="inline" method="post" action="/logout" style="display:inline;">
+          <button type="submit" style="background:none;border:none;color:var(--color-text-muted);font-size:0.95rem;cursor:pointer;padding:0;margin-left:20px;text-decoration:underline;">Abmelden</button>
+        </form>
+      {% endif %}
     </nav>
   </div>
   <main>

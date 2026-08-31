@@ -1,6 +1,7 @@
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta
+from typing import Callable, Coroutine
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlmodel import select
@@ -8,7 +9,7 @@ from sqlmodel import select
 from app.adapters import SensorBackend, SensorEvent, build_backends
 from app.core.config import Settings
 from app.core.db import get_session
-from app.models import Device, Person
+from app.models import BackendType, Device, Person
 from app.services.routine_engine import RoutineEngine
 
 logger = logging.getLogger("wohnwohlplus.scheduler")
@@ -26,6 +27,14 @@ class CareOsRuntime:
         self._tasks: list[asyncio.Task] = []
         self.ap_scheduler = AsyncIOScheduler()
 
+        # Watchdog-Zustand: wann kam zuletzt IRGENDEIN Event von diesem
+        # Backend an (unabhaengig davon, ob es einem konfigurierten Geraet
+        # zugeordnet werden konnte) - und ob fuer die aktuelle Stille
+        # bereits einmal alarmiert wurde (verhindert Spam bei jedem
+        # Check-Intervall waehrend eines laengeren Ausfalls).
+        self.last_event_at: dict[str, datetime] = {}
+        self._backend_down_alerted: dict[str, bool] = {}
+
     async def start(self) -> None:
         self.backends = build_backends(self.settings)
         if not self.backends:
@@ -35,6 +44,8 @@ class CareOsRuntime:
             )
 
         for backend in self.backends:
+            self.last_event_at[backend.name] = datetime.now()
+            self._backend_down_alerted[backend.name] = False
             try:
                 await backend.connect()
             except Exception as exc:  # noqa: BLE001
@@ -43,7 +54,7 @@ class CareOsRuntime:
                     "Listener startet trotzdem und versucht es per Retry weiter.",
                     backend.name, exc,
                 )
-            task = asyncio.create_task(backend.listen(self._on_sensor_event))
+            task = asyncio.create_task(backend.listen(self._make_event_handler(backend.name)))
             self._tasks.append(task)
 
         self.ap_scheduler.add_job(
@@ -52,6 +63,12 @@ class CareOsRuntime:
             minutes=self.settings.check_interval_minutes,
             next_run_time=datetime.now(),
             id="routine_checks",
+        )
+        self.ap_scheduler.add_job(
+            self._check_backend_health,
+            "interval",
+            minutes=30,
+            id="backend_health",
         )
         self.ap_scheduler.start()
         logger.info(
@@ -65,6 +82,30 @@ class CareOsRuntime:
             await backend.disconnect()
         for task in self._tasks:
             task.cancel()
+
+    def _make_event_handler(
+        self, backend_name: str
+    ) -> Callable[[SensorEvent], Coroutine[None, None, None]]:
+        """Baut einen Event-Handler, der sich merkt, wann dieses konkrete
+        Backend zuletzt ein Lebenszeichen (irgendein Event) geschickt hat -
+        und, falls es zuvor als 'ausgefallen' gemeldet wurde, eine
+        Entwarnung verschickt, sobald wieder Daten ankommen."""
+
+        async def handler(event: SensorEvent) -> None:
+            self.last_event_at[backend_name] = datetime.now()
+            if self._backend_down_alerted.get(backend_name):
+                self._backend_down_alerted[backend_name] = False
+                logger.info("Backend '%s' sendet wieder Daten", backend_name)
+                try:
+                    await self.routine_engine.notifier.send(
+                        f"Entwarnung: Backend '{backend_name}' sendet wieder Sensordaten "
+                        "(nach vorheriger Unterbrechung)."
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.exception("Entwarnungs-Benachrichtigung fuer '%s' fehlgeschlagen", backend_name)
+            await self._on_sensor_event(event)
+
+        return handler
 
     async def _on_sensor_event(self, event: SensorEvent) -> None:
         with get_session() as session:
@@ -92,5 +133,53 @@ class CareOsRuntime:
                 with get_session() as session:
                     person = session.get(Person, person.id)
                     await self.routine_engine.check_night_bathroom_frequency(session, person, now)
+                with get_session() as session:
+                    person = session.get(Person, person.id)
+                    await self.routine_engine.check_device_offline(session, person, now)
             except Exception:  # noqa: BLE001
                 logger.exception("Routine-Check fuer Person %s fehlgeschlagen", person.id)
+
+    async def _check_backend_health(self) -> None:
+        """Watchdog fuer die Sensor-ANBINDUNG selbst (nicht fuer die
+        beobachtete Person): meldet, wenn ein ganzes Backend seit Stunden
+        gar keine Events mehr schickt - z.B. weil die HA-WebSocket-
+        Verbindung haengt oder der MQTT-Broker nicht erreichbar ist. Das
+        ist die Absicherung dagegen, dass 'keine Alerts' still faelschlich
+        als 'alles in Ordnung' verstanden wird, obwohl in Wahrheit gar
+        keine Daten mehr ankommen."""
+        threshold = timedelta(hours=self.settings.backend_silence_alert_hours)
+        now = datetime.now()
+
+        for backend in self.backends:
+            with get_session() as session:
+                has_devices = session.exec(
+                    select(Device).where(
+                        Device.backend == BackendType(backend.name), Device.enabled == True  # noqa: E712
+                    )
+                ).first() is not None
+
+            if not has_devices:
+                continue  # kein Geraet auf diesem Backend konfiguriert -> Stille ist erwartbar
+
+            last = self.last_event_at.get(backend.name)
+            if last is None:
+                continue
+            if now - last <= threshold:
+                continue
+            if self._backend_down_alerted.get(backend.name):
+                continue  # fuer diesen Ausfall schon einmal alarmiert
+
+            self._backend_down_alerted[backend.name] = True
+            logger.warning(
+                "Backend '%s' seit %s ohne Events (> %sh)",
+                backend.name, last.isoformat(), self.settings.backend_silence_alert_hours,
+            )
+            try:
+                await self.routine_engine.notifier.send(
+                    f"Achtung: Backend '{backend.name}' hat seit {last.strftime('%d.%m. %H:%M')} Uhr "
+                    f"keine Sensordaten mehr gesendet (> {self.settings.backend_silence_alert_hours}h). "
+                    "Moeglicherweise ist die Verbindung zu Home Assistant/MQTT unterbrochen - bitte pruefen. "
+                    "(Das ist ein Technik-Hinweis, kein Alarm ueber die betreute Person.)"
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("Watchdog-Benachrichtigung fuer '%s' fehlgeschlagen", backend.name)

@@ -24,6 +24,10 @@ class Alert(SQLModel, table=True):
     type: AlertType
     severity: AlertSeverity = Field(default=AlertSeverity.WARNING)
 
+    # Nur bei device_id-spezifischen Alerts (aktuell: DEVICE_OFFLINE) gesetzt -
+    # ermoeglicht Dedupe pro Geraet statt nur pro Person+Typ+Tag.
+    device_id: Optional[int] = Field(default=None, foreign_key="device.id")
+
     # Klartext-Nachricht, bewusst nicht-diagnostisch formuliert (siehe
     # services/routine_engine.py) - das System stellt Vermutungen ueber
     # Aktivitaetsmuster an, keine medizinischen Diagnosen.

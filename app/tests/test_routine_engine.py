@@ -159,3 +159,82 @@ def test_night_bathroom_frequency_no_alert_when_normal(session, engine_and_notif
 
     alerts = session.exec(select(Alert).where(Alert.type == AlertType.NIGHT_BATHROOM_FREQUENCY)).all()
     assert len(alerts) == 0
+
+
+def test_device_offline_alert_after_threshold(session, engine_and_notifier):
+    engine, _ = engine_and_notifier
+    person = make_person(session)
+    device = make_device(session, person.id)
+
+    old_time = datetime(2026, 8, 20, 8, 0)
+    device.last_seen_at = old_time.isoformat()
+    device.created_at = datetime(2026, 8, 1, 8, 0).isoformat()
+    session.add(device)
+    session.commit()
+
+    now = old_time + timedelta(hours=30)  # ueber der 24h-Default-Schwelle
+    asyncio.run(engine.check_device_offline(session, person, now))
+
+    alerts = session.exec(select(Alert).where(Alert.type == AlertType.DEVICE_OFFLINE)).all()
+    assert len(alerts) == 1
+    assert alerts[0].device_id == device.id
+
+
+def test_device_offline_no_alert_within_threshold(session, engine_and_notifier):
+    engine, _ = engine_and_notifier
+    person = make_person(session)
+    device = make_device(session, person.id)
+
+    recent = datetime(2026, 8, 27, 8, 0)
+    device.last_seen_at = recent.isoformat()
+    session.add(device)
+    session.commit()
+
+    now = recent + timedelta(hours=5)  # deutlich unter der 24h-Schwelle
+    asyncio.run(engine.check_device_offline(session, person, now))
+
+    alerts = session.exec(select(Alert).where(Alert.type == AlertType.DEVICE_OFFLINE)).all()
+    assert len(alerts) == 0
+
+
+def test_device_offline_never_seen_uses_created_at(session, engine_and_notifier):
+    engine, _ = engine_and_notifier
+    person = make_person(session)
+    device = make_device(session, person.id)
+    device.last_seen_at = None
+    device.created_at = datetime(2026, 8, 1, 8, 0).isoformat()
+    session.add(device)
+    session.commit()
+
+    # Frisch angelegt (innerhalb der Schwelle seit created_at) -> kein Alert
+    now_soon = datetime(2026, 8, 1, 20, 0)
+    asyncio.run(engine.check_device_offline(session, person, now_soon))
+    assert len(session.exec(select(Alert).where(Alert.type == AlertType.DEVICE_OFFLINE)).all()) == 0
+
+    # Lange nach Anlage immer noch nie gesehen -> Alert
+    now_later = datetime(2026, 8, 5, 8, 0)
+    asyncio.run(engine.check_device_offline(session, person, now_later))
+    assert len(session.exec(select(Alert).where(Alert.type == AlertType.DEVICE_OFFLINE)).all()) == 1
+
+
+def test_device_offline_dedupe_per_device_not_per_person(session, engine_and_notifier):
+    """Zwei Geraete derselben Person gehen offline -> beide muessen je
+    einen eigenen Alert bekommen, nicht nur eines (Dedupe ist pro Geraet,
+    nicht pro Person+Typ+Tag)."""
+    engine, _ = engine_and_notifier
+    person = make_person(session)
+    device_a = make_device(session, person.id, external_id="binary_sensor.a")
+    device_b = make_device(session, person.id, external_id="binary_sensor.b")
+
+    old_time = datetime(2026, 8, 20, 8, 0)
+    for d in (device_a, device_b):
+        d.last_seen_at = old_time.isoformat()
+        session.add(d)
+    session.commit()
+
+    now = old_time + timedelta(hours=30)
+    asyncio.run(engine.check_device_offline(session, person, now))
+
+    alerts = session.exec(select(Alert).where(Alert.type == AlertType.DEVICE_OFFLINE)).all()
+    assert len(alerts) == 2
+    assert {a.device_id for a in alerts} == {device_a.id, device_b.id}

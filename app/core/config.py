@@ -41,6 +41,32 @@ class Settings(BaseModel):
         os.environ.get("WWP_CHECK_INTERVAL_MINUTES", "15")
     )
 
+    # --- Sicherheit: Web-UI-Login ---
+    # Wird vom Install-Script beim Ersteinrichten automatisch zufaellig
+    # generiert (siehe install/wohnwohlplus-install.sh) und in .env
+    # abgelegt. Ist dieser Wert leer, verweigert die App JEDEN Login
+    # (sicherer Default statt versehentlich offenem Dashboard).
+    admin_password: Optional[str] = os.environ.get("WWP_ADMIN_PASSWORD")
+    # Signierschluessel fuer das Session-Cookie. Ohne festen Wert wuerde
+    # bei jedem Neustart ein neuer Zufallswert erzeugt und alle
+    # angemeldeten Sitzungen wuerden ungueltig - daher vom Install-Script
+    # ebenfalls einmalig generiert und persistiert.
+    session_secret: Optional[str] = os.environ.get("WWP_SESSION_SECRET")
+
+    # --- Watchdog / Geraete-Offline-Erkennung ---
+    # Nach wie vielen Stunden ohne jegliches Signal ein einzelnes Geraet
+    # als "offline" gemeldet wird (Batterie leer, WLAN/Zigbee-Verbindung
+    # verloren o.ae.).
+    device_offline_hours: int = int(os.environ.get("WWP_DEVICE_OFFLINE_HOURS", "24"))
+    # Nach wie vielen Stunden OHNE JEGLICHES Event von einem ganzen
+    # Backend (Home Assistant oder MQTT) das als "Backend vermutlich
+    # ausgefallen" gemeldet wird - unabhaengig von einzelnen Geraeten.
+    # Bewusst grosszuegig (Default 12h), damit eine ruhige Nacht mit wenig
+    # Bewegung nicht faelschlich als Ausfall gemeldet wird.
+    backend_silence_alert_hours: int = int(
+        os.environ.get("WWP_BACKEND_SILENCE_HOURS", "12")
+    )
+
     def telegram_chat_id_list(self) -> list[str]:
         return [c.strip() for c in self.telegram_chat_ids.split(",") if c.strip()]
 

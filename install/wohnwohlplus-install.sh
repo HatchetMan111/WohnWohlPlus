@@ -19,6 +19,7 @@ WEB_PORT="${WWP_WEB_PORT:-8099}"
 CONTAINER_TZ="${CONTAINER_TZ:-Europe/Berlin}"
 
 LOG_FILE="/var/log/wohnwohlplus-install.log"
+( umask 077; touch "$LOG_FILE" )  # enthaelt am Ende das generierte Admin-Passwort - nicht world-readable
 exec > >(tee -a "$LOG_FILE") 2>&1
 
 # ---------------------------------------------------------------------------
@@ -166,9 +167,14 @@ msg_ok "Python-Abhaengigkeiten installiert"
 # ---------------------------------------------------------------------------
 # 6) Konfigurationsdatei (.env) - wird NUR beim allerersten Lauf angelegt,
 #    damit ein Update bestehende HA/MQTT/Telegram-Zugangsdaten nicht ueberschreibt.
+#    Admin-Passwort und Session-Secret werden beim Ersteinrichten zufaellig
+#    generiert (sicherer Default statt leerem/offenem Zugriff).
 # ---------------------------------------------------------------------------
+ENV_JUST_CREATED=0
 if [[ ! -f "${APP_DIR}/.env" ]]; then
   msg_info "Lege Standard-Konfiguration ${APP_DIR}/.env an"
+  GENERATED_ADMIN_PASSWORD="$("${APP_DIR}/.venv/bin/python" -c 'import secrets; print(secrets.token_urlsafe(9))')"
+  GENERATED_SESSION_SECRET="$("${APP_DIR}/.venv/bin/python" -c 'import secrets; print(secrets.token_urlsafe(32))')"
   cat > "${APP_DIR}/.env" <<EOF
 # WohnWohlPlus Konfiguration - bitte anpassen und danach:
 #   systemctl restart wohnwohlplus
@@ -176,6 +182,11 @@ WWP_WEB_HOST=0.0.0.0
 WWP_WEB_PORT=${WEB_PORT}
 WWP_DATA_DIR=${APP_DIR}/data
 WWP_DB_PATH=${APP_DIR}/data/wohnwohlplus.db
+
+# Web-UI-Login (beim Setup automatisch generiert). Passwort aendern:
+# Wert hier eintragen, dann "systemctl restart wohnwohlplus".
+WWP_ADMIN_PASSWORD=${GENERATED_ADMIN_PASSWORD}
+WWP_SESSION_SECRET=${GENERATED_SESSION_SECRET}
 
 # Sensor-Backend: home_assistant | mqtt | both
 WWP_BACKEND_MODE=both
@@ -194,10 +205,17 @@ WWP_MQTT_PREFIX=zigbee2mqtt
 # Telegram-Benachrichtigung (Bot ueber @BotFather anlegen)
 WWP_TELEGRAM_TOKEN=
 WWP_TELEGRAM_CHAT_IDS=
+
+# Watchdog-Schwellwerte (Stunden)
+WWP_DEVICE_OFFLINE_HOURS=24
+WWP_BACKEND_SILENCE_HOURS=12
 EOF
+  chmod 600 "${APP_DIR}/.env"
+  ENV_JUST_CREATED=1
   msg_ok ".env angelegt (bitte HA/MQTT/Telegram-Zugangsdaten ergaenzen)"
 else
   msg_ok "Bestehende .env gefunden, wird nicht ueberschrieben"
+  chmod 600 "${APP_DIR}/.env"
 fi
 
 chown -R "${APP_USER}:${APP_USER}" "${APP_DIR}"
@@ -248,6 +266,11 @@ echo
 echo "############################################################"
 msg_ok "Installation abgeschlossen"
 echo "  Web-UI      : http://${IP_ADDR}:${WEB_PORT}"
+if [[ "${ENV_JUST_CREATED}" == "1" ]]; then
+  echo
+  echo "  Login-Passwort (nur JETZT sichtbar, danach nur noch in .env):"
+  echo "    ${GENERATED_ADMIN_PASSWORD}"
+fi
 echo "  Konfig-Datei: ${APP_DIR}/.env  (HA/MQTT/Telegram eintragen,"
 echo "                dann: systemctl restart wohnwohlplus)"
 echo "  Logs        : journalctl -u wohnwohlplus -f"

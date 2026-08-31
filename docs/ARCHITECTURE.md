@@ -63,6 +63,11 @@ Enthalten:
 - Naechtliche Bad-Frequenz-Fruehwarnung (nicht-diagnostisch formuliert)
 - Telegram-Benachrichtigung
 - Dashboard mit Ampel-Status pro Person
+- Login-Schutz fuers Dashboard (Session-Cookie, Passwort per Install-Script
+  generiert; Zugriff bleibt gesperrt, wenn kein Passwort konfiguriert ist)
+- Geraete-Offline-Erkennung (Sensor meldet sich lange nicht mehr)
+- Backend-Watchdog (ganzes HA-/MQTT-Backend sendet lange keine Events mehr,
+  inkl. Entwarnung bei Wiederherstellung)
 
 Bewusst NICHT enthalten (naechste Ausbaustufe, siehe Projekt-Issues):
 - Sturzerkennung + Eskalationskette (Licht/Durchsage/Anrufliste/Smart-Lock)
@@ -73,6 +78,17 @@ Bewusst NICHT enthalten (naechste Ausbaustufe, siehe Projekt-Issues):
   vorbereitet (`app/services/notifier.py`).
 - Interaktives Setup-Wizard (whiptail) im Host-Script - aktuell nicht-
   interaktiv mit sinnvollen Defaults + Env-Var-Overrides.
+- CSRF-Schutz fuer die Formulare - aktuell nur Session-Login, kein
+  Formular-Token. Fuer reinen LAN-Betrieb ein akzeptables Risiko, sollte
+  aber nachgeruestet werden, falls das Dashboard je ueber das Heimnetz
+  hinaus erreichbar gemacht wird.
+- Schema-Migrationen: neue Spalten (z.B. `Alert.device_id`,
+  `Device.created_at`) werden nur bei einer FRISCHEN SQLite-DB automatisch
+  angelegt (`SQLModel.metadata.create_all()`). Bei einem Update auf eine
+  bestehende Installation mit ausgefuellter DB muessten fehlende Spalten
+  aktuell manuell nachgezogen werden (z.B. per `ALTER TABLE`) oder die DB
+  neu aufgebaut werden - ein echtes Migrationswerkzeug (z.B. Alembic) ist
+  fuer eine spaetere Version vorgesehen.
 
 ## Zeitzone
 

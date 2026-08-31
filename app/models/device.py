@@ -1,4 +1,5 @@
 import enum
+from datetime import datetime
 from typing import Optional
 
 from sqlmodel import SQLModel, Field
@@ -36,3 +37,10 @@ class Device(SQLModel, table=True):
     # Wird bei jedem empfangenen Event aktualisiert, damit "Geraet seit X
     # nicht mehr gesehen" als eigener Alert-Typ moeglich ist.
     last_seen_at: Optional[str] = Field(default=None)
+
+    # Fuer die Offline-Erkennung: ein frisch angelegtes Geraet soll nicht
+    # sofort als "offline" gemeldet werden, bevor es ueberhaupt Zeit hatte,
+    # sich einmal zu melden - dafuer wird created_at gegen die
+    # Offline-Schwelle geprueft, wenn last_seen_at noch leer ist.
+    created_at: str = Field(default_factory=lambda: datetime.now().isoformat())
+
