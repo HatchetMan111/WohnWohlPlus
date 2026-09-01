@@ -167,13 +167,16 @@ msg_ok "Python-Abhaengigkeiten installiert"
 # ---------------------------------------------------------------------------
 # 6) Konfigurationsdatei (.env) - wird NUR beim allerersten Lauf angelegt,
 #    damit ein Update bestehende HA/MQTT/Telegram-Zugangsdaten nicht ueberschreibt.
-#    Admin-Passwort und Session-Secret werden beim Ersteinrichten zufaellig
-#    generiert (sicherer Default statt leerem/offenem Zugriff).
+#    Das Admin-Passwort wird NICHT hier generiert: die App legt beim ersten
+#    Start selbst einen Standard-Login ('admin') in der Datenbank an, der
+#    direkt im Web-UI unter Einstellungen geaendert werden kann (siehe
+#    app/core/db.py::_seed_admin_password). WWP_SESSION_SECRET (Cookie-
+#    Signierschluessel, nicht nutzerseitig relevant) wird weiterhin hier
+#    generiert und persistiert.
 # ---------------------------------------------------------------------------
 ENV_JUST_CREATED=0
 if [[ ! -f "${APP_DIR}/.env" ]]; then
   msg_info "Lege Standard-Konfiguration ${APP_DIR}/.env an"
-  GENERATED_ADMIN_PASSWORD="$("${APP_DIR}/.venv/bin/python" -c 'import secrets; print(secrets.token_urlsafe(9))')"
   GENERATED_SESSION_SECRET="$("${APP_DIR}/.venv/bin/python" -c 'import secrets; print(secrets.token_urlsafe(32))')"
   cat > "${APP_DIR}/.env" <<EOF
 # WohnWohlPlus Konfiguration - bitte anpassen und danach:
@@ -183,9 +186,11 @@ WWP_WEB_PORT=${WEB_PORT}
 WWP_DATA_DIR=${APP_DIR}/data
 WWP_DB_PATH=${APP_DIR}/data/wohnwohlplus.db
 
-# Web-UI-Login (beim Setup automatisch generiert). Passwort aendern:
-# Wert hier eintragen, dann "systemctl restart wohnwohlplus".
-WWP_ADMIN_PASSWORD=${GENERATED_ADMIN_PASSWORD}
+# Web-UI-Login: Standard-Passwort ist "admin" (in der Datenbank hinterlegt,
+# NICHT hier) - bitte direkt nach dem ersten Login unter Einstellungen
+# aendern. WWP_ADMIN_PASSWORD hier wird nur beim ALLERERSTEN Start als
+# abweichender Startwert beruecksichtigt, falls gesetzt.
+WWP_ADMIN_PASSWORD=
 WWP_SESSION_SECRET=${GENERATED_SESSION_SECRET}
 
 # Sensor-Backend: home_assistant | mqtt | both
@@ -267,9 +272,8 @@ echo "############################################################"
 msg_ok "Installation abgeschlossen"
 echo "  Web-UI      : http://${IP_ADDR}:${WEB_PORT}"
 if [[ "${ENV_JUST_CREATED}" == "1" ]]; then
-  echo
-  echo "  Login-Passwort (nur JETZT sichtbar, danach nur noch in .env):"
-  echo "    ${GENERATED_ADMIN_PASSWORD}"
+  echo "  Login       : Passwort 'admin' -> bitte SOFORT unter"
+  echo "                Einstellungen -> Login-Passwort aendern"
 fi
 echo "  Konfig-Datei: ${APP_DIR}/.env  (HA/MQTT/Telegram eintragen,"
 echo "                dann: systemctl restart wohnwohlplus)"

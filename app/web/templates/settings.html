@@ -2,6 +2,30 @@
 {% block title %}Einstellungen – WohnWohlPlus{% endblock %}
 {% block content %}
 
+<div class="form-panel" id="passwort">
+  <h3>Login-Passwort</h3>
+  {% if is_default_password %}
+    <p style="color:var(--color-warning);">
+      ⚠️ Es wird noch das Standard-Passwort verwendet – bitte ändern.
+    </p>
+  {% endif %}
+  {% if password_error %}
+    <p style="color:var(--color-critical);">{{ password_error }}</p>
+  {% endif %}
+  {% if password_changed %}
+    <p style="color:var(--color-ok);">Passwort geändert.</p>
+  {% endif %}
+  <form method="post" action="/settings/change-password">
+    <label for="current_password">Aktuelles Passwort</label>
+    <input type="password" id="current_password" name="current_password" required>
+    <label for="new_password">Neues Passwort</label>
+    <input type="password" id="new_password" name="new_password" required minlength="6">
+    <label for="confirm_password">Neues Passwort bestätigen</label>
+    <input type="password" id="confirm_password" name="confirm_password" required minlength="6">
+    <button type="submit">Passwort ändern</button>
+  </form>
+</div>
+
 <div class="form-panel">
   <h3>Neue Person</h3>
   <form method="post" action="/settings/person">

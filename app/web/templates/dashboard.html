@@ -2,6 +2,13 @@
 {% block title %}Übersicht – WohnWohlPlus{% endblock %}
 {% block content %}
 
+{% if is_default_password %}
+  <div class="alert-item warning" style="margin-bottom:20px;">
+    ⚠️ Es wird noch das Standard-Passwort verwendet.
+    <a href="/settings#passwort">Jetzt in den Einstellungen ändern</a>.
+  </div>
+{% endif %}
+
 {% if not cards %}
   <div class="empty-state">
     <p>Noch niemand angelegt.</p>

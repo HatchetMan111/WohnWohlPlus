@@ -3,6 +3,7 @@ from .device import Device, DeviceKind, BackendType
 from .reading import Reading
 from .baseline import BaselineBucket
 from .alert import Alert, AlertType, AlertSeverity
+from .app_setting import AppSetting
 
 __all__ = [
     "Person",
@@ -14,4 +15,5 @@ __all__ = [
     "Alert",
     "AlertType",
     "AlertSeverity",
+    "AppSetting",
 ]

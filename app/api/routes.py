@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Optional
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -6,10 +7,16 @@ from fastapi.templating import Jinja2Templates
 from sqlmodel import select
 
 from app.core.db import get_session
-from app.models import Alert, BaselineBucket, Device, DeviceKind, BackendType, Person
+from app.core.security import hash_password, verify_password
+from app.models import Alert, AppSetting, BaselineBucket, Device, DeviceKind, BackendType, Person
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/web/templates")
+
+
+def _is_default_password(session) -> bool:
+    row = session.get(AppSetting, "admin_password_is_default")
+    return row is not None and row.value == "true"
 
 
 @router.get("/healthz")
@@ -44,9 +51,14 @@ async def dashboard(request: Request):
                 "device_count": device_count,
                 "severity": severity,
             })
+        is_default_password = _is_default_password(session)
 
     return templates.TemplateResponse(
-        "dashboard.html", {"request": request, "cards": cards, "now": datetime.now()}
+        "dashboard.html",
+        {
+            "request": request, "cards": cards, "now": datetime.now(),
+            "is_default_password": is_default_password,
+        },
     )
 
 
@@ -89,15 +101,23 @@ async def acknowledge_alert(alert_id: int, acknowledged_by: str = Form("Web-UI")
 
 
 @router.get("/settings", response_class=HTMLResponse)
-async def settings_page(request: Request):
+async def settings_page(
+    request: Request,
+    password_error: Optional[str] = None,
+    password_changed: Optional[str] = None,
+):
     with get_session() as session:
         people = session.exec(select(Person)).all()
         devices = session.exec(select(Device)).all()
+        is_default_password = _is_default_password(session)
     return templates.TemplateResponse(
         "settings.html",
         {
             "request": request, "people": people, "devices": devices,
             "device_kinds": list(DeviceKind), "backend_types": list(BackendType),
+            "is_default_password": is_default_password,
+            "password_error": password_error,
+            "password_changed": bool(password_changed),
         },
     )
 
@@ -136,3 +156,42 @@ async def create_device(
         session.add(device)
         session.commit()
     return RedirectResponse(url="/settings", status_code=303)
+
+
+@router.post("/settings/change-password")
+async def change_password(
+    current_password: str = Form(...),
+    new_password: str = Form(...),
+    confirm_password: str = Form(...),
+):
+    """Aendert das Admin-Passwort SOFORT (DB-basiert, kein .env/Restart
+    noetig - siehe app/core/db.py::_seed_admin_password fuer den
+    Hintergrund dazu)."""
+    from urllib.parse import quote
+
+    with get_session() as session:
+        row = session.get(AppSetting, "admin_password_hash")
+        current_valid = row is not None and verify_password(current_password, row.value)
+
+        error = None
+        if not current_valid:
+            error = "Aktuelles Passwort ist falsch."
+        elif new_password != confirm_password:
+            error = "Neue Passwoerter stimmen nicht ueberein."
+        elif len(new_password) < 6:
+            error = "Neues Passwort muss mindestens 6 Zeichen haben."
+
+        if error:
+            return RedirectResponse(url=f"/settings?password_error={quote(error)}", status_code=303)
+
+        row.value = hash_password(new_password)
+        session.add(row)
+
+        default_flag = session.get(AppSetting, "admin_password_is_default")
+        if default_flag is not None:
+            default_flag.value = "false"
+            session.add(default_flag)
+
+        session.commit()
+
+    return RedirectResponse(url="/settings?password_changed=1", status_code=303)

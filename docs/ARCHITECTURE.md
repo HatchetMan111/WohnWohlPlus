@@ -63,8 +63,9 @@ Enthalten:
 - Naechtliche Bad-Frequenz-Fruehwarnung (nicht-diagnostisch formuliert)
 - Telegram-Benachrichtigung
 - Dashboard mit Ampel-Status pro Person
-- Login-Schutz fuers Dashboard (Session-Cookie, Passwort per Install-Script
-  generiert; Zugriff bleibt gesperrt, wenn kein Passwort konfiguriert ist)
+- Login-Schutz fuers Dashboard (Session-Cookie; Passwort-Hash liegt in der
+  DB, nicht in .env - Standard 'admin', per UI unter Einstellungen sofort
+  aenderbar ohne Neustart)
 - Geraete-Offline-Erkennung (Sensor meldet sich lange nicht mehr)
 - Backend-Watchdog (ganzes HA-/MQTT-Backend sendet lange keine Events mehr,
   inkl. Entwarnung bei Wiederherstellung)

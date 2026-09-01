@@ -19,6 +19,30 @@ def init_db() -> None:
     from app import models  # noqa: F401
 
     SQLModel.metadata.create_all(engine)
+    _seed_admin_password()
+
+
+def _seed_admin_password() -> None:
+    """Legt beim allerersten Start einen Admin-Passwort-Hash in der DB an
+    (Default: 'admin', per WWP_ADMIN_PASSWORD in .env ueberschreibbar).
+    Laeuft nur, wenn noch KEIN Hash existiert - eine spaeter per UI unter
+    Einstellungen vorgenommene Aenderung wird also nie zurueckgesetzt.
+    Bewusst in der DB statt in .env, damit eine UI-Aenderung sofort wirkt
+    und keinen systemctl restart braucht."""
+    from app.core.security import hash_password
+    from app.models import AppSetting
+
+    with get_session() as session:
+        if session.get(AppSetting, "admin_password_hash") is not None:
+            return
+
+        settings = get_settings()
+        initial_password = settings.admin_password or "admin"
+        is_default = not bool(settings.admin_password)
+
+        session.add(AppSetting(key="admin_password_hash", value=hash_password(initial_password)))
+        session.add(AppSetting(key="admin_password_is_default", value="true" if is_default else "false"))
+        session.commit()
 
 
 @contextmanager

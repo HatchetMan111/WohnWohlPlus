@@ -1,10 +1,10 @@
-import secrets
-
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from app.core.config import get_settings
+from app.core.db import get_session
+from app.core.security import verify_password
+from app.models import AppSetting
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/web/templates")
@@ -12,13 +12,14 @@ templates = Jinja2Templates(directory="app/web/templates")
 
 @router.get("/login", response_class=HTMLResponse)
 async def login_form(request: Request, next: str = "/"):
-    settings = get_settings()
+    with get_session() as session:
+        has_password = session.get(AppSetting, "admin_password_hash") is not None
+
     error = None
-    if not settings.admin_password:
+    if not has_password:
         error = (
-            "Kein Login-Passwort konfiguriert (WWP_ADMIN_PASSWORD fehlt in .env). "
-            "Der Zugriff bleibt aus Sicherheitsgruenden gesperrt, bis das gesetzt "
-            "und der Dienst neu gestartet wurde."
+            "Noch keine Zugangsdaten eingerichtet. Bitte den Dienst einmal "
+            "neu starten (systemctl restart wohnwohlplus)."
         )
     return templates.TemplateResponse(
         "login.html", {"request": request, "next": next, "error": error}
@@ -27,13 +28,10 @@ async def login_form(request: Request, next: str = "/"):
 
 @router.post("/login", response_class=HTMLResponse)
 async def login_submit(request: Request, password: str = Form(...), next: str = Form("/")):
-    settings = get_settings()
-    expected = settings.admin_password
+    with get_session() as session:
+        row = session.get(AppSetting, "admin_password_hash")
 
-    # Konstante Laufzeit unabhaengig vom Ergebnis, um Timing-Angriffe zu
-    # erschweren; explizit False, wenn gar kein Passwort konfiguriert ist
-    # (statt versehentlich jedes Passwort zu akzeptieren).
-    is_valid = bool(expected) and secrets.compare_digest(password, expected)
+    is_valid = row is not None and verify_password(password, row.value)
 
     if is_valid:
         request.session["authenticated"] = True

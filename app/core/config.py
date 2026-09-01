@@ -42,10 +42,12 @@ class Settings(BaseModel):
     )
 
     # --- Sicherheit: Web-UI-Login ---
-    # Wird vom Install-Script beim Ersteinrichten automatisch zufaellig
-    # generiert (siehe install/wohnwohlplus-install.sh) und in .env
-    # abgelegt. Ist dieser Wert leer, verweigert die App JEDEN Login
-    # (sicherer Default statt versehentlich offenem Dashboard).
+    # NICHT die eigentliche Quelle der Wahrheit fuers Login-Passwort - das
+    # ist ein Hash in der DB (siehe app/core/db.py::_seed_admin_password),
+    # damit eine Aenderung per UI sofort wirkt statt einen Neustart zu
+    # brauchen. Dieser Wert wird NUR beim allerersten Start als
+    # abweichender Startwert beruecksichtigt, falls gesetzt - ist er leer,
+    # startet die App mit dem Standardpasswort 'admin'.
     admin_password: Optional[str] = os.environ.get("WWP_ADMIN_PASSWORD")
     # Signierschluessel fuer das Session-Cookie. Ohne festen Wert wuerde
     # bei jedem Neustart ein neuer Zufallswert erzeugt und alle

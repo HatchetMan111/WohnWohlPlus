@@ -64,12 +64,11 @@ CTID=150 CT_MEMORY=4096 bash -c "$(curl -fsSL https://raw.githubusercontent.com/
 
 ## Ersteinrichtung nach der Installation
 
-1. **Login:** Beim allerersten Setup wird automatisch ein zufälliges
-   Admin-Passwort generiert und **einmalig am Ende der Installation im
-   Terminal angezeigt** – merken oder direkt notieren, es wird danach nicht
-   erneut ausgegeben. Es steht dauerhaft in `/opt/wohnwohlplus/.env`
-   (`WWP_ADMIN_PASSWORD`), falls es verloren geht. Ohne dieses Passwort ist
-   das Dashboard komplett gesperrt (sicherer Default).
+1. **Login:** Standard-Zugang ist das Passwort `admin`. Direkt nach dem
+   ersten Einloggen unter *Einstellungen → Login-Passwort* ändern – das
+   Dashboard zeigt so lange einen Hinweis-Banner an, bis das erledigt ist.
+   Die Änderung wirkt sofort (in der Datenbank gespeichert, kein
+   `systemctl restart` nötig).
 2. **Sensoren anbinden:** In `/opt/wohnwohlplus/.env` (im Container) je nach
    Setup eintragen:
    - Home Assistant: `WWP_HA_URL` + `WWP_HA_TOKEN` (Long-Lived Access
