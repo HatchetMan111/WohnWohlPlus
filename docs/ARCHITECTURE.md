@@ -69,6 +69,12 @@ Enthalten:
 - Geraete-Offline-Erkennung (Sensor meldet sich lange nicht mehr)
 - Backend-Watchdog (ganzes HA-/MQTT-Backend sendet lange keine Events mehr,
   inkl. Entwarnung bei Wiederherstellung)
+- Live-Sensor-Auswahl im Setup: `GET /settings/discover-entities` baut eine
+  kurzlebige Verbindung zum konfigurierten Backend auf und liefert die
+  verfuegbaren Sensoren als JSON (nutzt `SensorBackend.discover_entities()`,
+  das schon vorher existierte, war aber nicht ans UI angebunden) - das
+  Sensor-Formular fuellt `external_id`/`name` daraus per Dropdown statt
+  manueller Eingabe.
 
 Bewusst NICHT enthalten (naechste Ausbaustufe, siehe Projekt-Issues):
 - Sturzerkennung + Eskalationskette (Licht/Durchsage/Anrufliste/Smart-Lock)

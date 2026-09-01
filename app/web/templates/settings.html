@@ -42,29 +42,104 @@
 
 <div class="form-panel">
   <h3>Neuer Sensor</h3>
-  <form method="post" action="/settings/device">
+  <form method="post" action="/settings/device" id="device-form">
     <label for="person_id">Person</label>
     <select name="person_id" required>
       {% for p in people %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
     </select>
+    <label for="backend">Backend</label>
+    <select name="backend" id="backend-select">
+      {% for b in backend_types %}<option value="{{ b.value }}">{{ b.value }}</option>{% endfor %}
+    </select>
+
+    <div style="margin-top:14px;">
+      <button type="button" id="load-entities-btn">Verfügbare Sensoren laden</button>
+      <span id="discover-status" class="meta" style="margin-left:8px;"></span>
+    </div>
+    <div id="entity-picker-wrap" style="display:none; margin-top:10px;">
+      <label for="entity-picker">Gefundener Sensor</label>
+      <select id="entity-picker">
+        <option value="">– auswählen –</option>
+      </select>
+    </div>
+
     <label for="name">Name</label>
-    <input type="text" name="name" required placeholder="z.B. Bewegung Flur">
+    <input type="text" name="name" id="name-input" required placeholder="z.B. Bewegung Flur">
     <label for="room">Raum</label>
     <input type="text" name="room" required placeholder="z.B. Flur">
     <label for="kind">Art</label>
     <select name="kind">
       {% for k in device_kinds %}<option value="{{ k.value }}">{{ k.value }}</option>{% endfor %}
     </select>
-    <label for="backend">Backend</label>
-    <select name="backend">
-      {% for b in backend_types %}<option value="{{ b.value }}">{{ b.value }}</option>{% endfor %}
-    </select>
     <label for="external_id">Externe ID</label>
-    <input type="text" name="external_id" required
+    <input type="text" name="external_id" id="external-id-input" required
            placeholder="HA: binary_sensor.flur_bewegung – MQTT: zigbee2mqtt/flur_pir">
+    <p class="meta">Über "Verfügbare Sensoren laden" oben auswählen, oder hier von Hand eintragen.</p>
     <button type="submit">Sensor anlegen</button>
   </form>
 </div>
+
+<script>
+(function () {
+  const backendSelect = document.getElementById('backend-select');
+  const loadBtn = document.getElementById('load-entities-btn');
+  const statusEl = document.getElementById('discover-status');
+  const pickerWrap = document.getElementById('entity-picker-wrap');
+  const picker = document.getElementById('entity-picker');
+  const externalIdInput = document.getElementById('external-id-input');
+  const nameInput = document.getElementById('name-input');
+
+  loadBtn.addEventListener('click', async function () {
+    const backend = backendSelect.value;
+    statusEl.textContent = 'Lade…';
+    loadBtn.disabled = true;
+    pickerWrap.style.display = 'none';
+
+    try {
+      const resp = await fetch('/settings/discover-entities?backend=' + encodeURIComponent(backend));
+      const data = await resp.json();
+
+      if (!resp.ok) {
+        statusEl.textContent = data.error || 'Fehler beim Laden.';
+        statusEl.style.color = 'var(--color-critical)';
+        return;
+      }
+
+      picker.innerHTML = '<option value="">– auswählen –</option>';
+      data.entities
+        .sort((a, b) => a.friendly_name.localeCompare(b.friendly_name))
+        .forEach(function (e) {
+          const opt = document.createElement('option');
+          opt.value = e.external_id;
+          opt.textContent = e.friendly_name + '  (' + e.external_id + ')';
+          opt.dataset.friendlyName = e.friendly_name;
+          picker.appendChild(opt);
+        });
+
+      statusEl.style.color = 'var(--color-text-muted)';
+      statusEl.textContent = data.entities.length + ' Sensoren gefunden.';
+      pickerWrap.style.display = data.entities.length ? 'block' : 'none';
+      if (!data.entities.length) {
+        statusEl.textContent = 'Keine Sensoren gefunden.';
+      }
+    } catch (err) {
+      statusEl.style.color = 'var(--color-critical)';
+      statusEl.textContent = 'Verbindung fehlgeschlagen.';
+    } finally {
+      loadBtn.disabled = false;
+    }
+  });
+
+  picker.addEventListener('change', function () {
+    const opt = picker.options[picker.selectedIndex];
+    if (!opt || !opt.value) return;
+    externalIdInput.value = opt.value;
+    if (!nameInput.value) {
+      nameInput.value = opt.dataset.friendlyName || '';
+    }
+  });
+})();
+</script>
 
 <div class="form-panel">
   <h3>Übersicht</h3>

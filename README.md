@@ -69,18 +69,26 @@ CTID=150 CT_MEMORY=4096 bash -c "$(curl -fsSL https://raw.githubusercontent.com/
    Dashboard zeigt so lange einen Hinweis-Banner an, bis das erledigt ist.
    Die Änderung wirkt sofort (in der Datenbank gespeichert, kein
    `systemctl restart` nötig).
-2. **Sensoren anbinden:** In `/opt/wohnwohlplus/.env` (im Container) je nach
-   Setup eintragen:
-   - Home Assistant: `WWP_HA_URL` + `WWP_HA_TOKEN` (Long-Lived Access
-     Token unter *HA-Profil → Sicherheit → Langlebige Zugangs-Token*)
-   - MQTT/Zigbee2MQTT direkt (auch ohne HA nutzbar): `WWP_MQTT_HOST` etc.
+2. **Home Assistant verbinden:** In Home Assistant unter *Profil (unten
+   links) → Sicherheit → Langlebige Zugangs-Token → Token erstellen* einen
+   neuen Token generieren. Dann in `/opt/wohnwohlplus/.env` (im Container)
+   eintragen:
+   - `WWP_HA_URL=http://<HA-IP-oder-Hostname>:8123` (ohne `/` am Ende)
+   - `WWP_HA_TOKEN=<der generierte Token>`
+   - Für MQTT/Zigbee2MQTT direkt (auch ohne HA nutzbar): `WWP_MQTT_HOST` etc.
    - Danach: `systemctl restart wohnwohlplus`
 3. **Telegram-Benachrichtigung:** Bot über [@BotFather](https://t.me/BotFather)
    anlegen, Token in `WWP_TELEGRAM_TOKEN`, eigene Chat-ID in
    `WWP_TELEGRAM_CHAT_IDS` (mehrere kommagetrennt möglich). Dieser Kanal
    wird auch für die Watchdog-Meldungen genutzt (siehe unten).
 4. **Web-UI öffnen** (`http://<Container-IP>:8099`) → einloggen →
-   *Einstellungen* → Person anlegen → Sensoren zuordnen (HA-`entity_id`
+   *Einstellungen* → Person anlegen → beim Sensor-Formular auf
+   **"Verfügbare Sensoren laden"** klicken – lädt live alle Sensoren aus
+   Home Assistant (bzw. MQTT) und lässt sie per Dropdown auswählen, statt
+   die `entity_id`/das MQTT-Topic von Hand abzutippen. Name wird dabei
+   automatisch vorausgefüllt, Raum weiterhin frei eintragbar. Voraussetzung
+   ist, dass `WWP_HA_URL`/`WWP_HA_TOKEN` bzw. `WWP_MQTT_HOST` schon aus
+   Schritt 2 eingetragen und der Dienst neu gestartet wurde.
    bzw. MQTT-Topic).
 
 ## Watchdog & Geräte-Überwachung

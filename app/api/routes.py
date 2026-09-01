@@ -1,14 +1,19 @@
+import logging
 from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlmodel import select
 
+from app.adapters import HomeAssistantBackend, MqttBackend
+from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.security import hash_password, verify_password
 from app.models import Alert, AppSetting, BaselineBucket, Device, DeviceKind, BackendType, Person
+
+logger = logging.getLogger("wohnwohlplus.api")
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/web/templates")
@@ -156,6 +161,59 @@ async def create_device(
         session.add(device)
         session.commit()
     return RedirectResponse(url="/settings", status_code=303)
+
+
+@router.get("/settings/discover-entities")
+async def discover_entities(backend: str):
+    """Verbindet sich kurz mit dem konfigurierten HA-/MQTT-Backend und
+    liefert die verfuegbaren Sensoren als JSON - fuer die Live-Auswahl im
+    Sensor-Formular unter Einstellungen, statt entity_id/Topic von Hand
+    abzutippen. Baut dafuer eine EIGENE, kurzlebige Verbindung auf (nicht
+    die dauerhafte aus CareOsRuntime), damit die laufende Event-Erfassung
+    davon unberuehrt bleibt."""
+    settings = get_settings()
+
+    if backend == "home_assistant":
+        if not settings.ha_base_url or not settings.ha_token:
+            return JSONResponse(
+                {"error": "Home Assistant ist nicht konfiguriert (WWP_HA_URL/WWP_HA_TOKEN fehlen in .env)."},
+                status_code=400,
+            )
+        adapter = HomeAssistantBackend(settings.ha_base_url, settings.ha_token)
+    elif backend == "mqtt":
+        if not settings.mqtt_host:
+            return JSONResponse(
+                {"error": "MQTT ist nicht konfiguriert (WWP_MQTT_HOST fehlt in .env)."},
+                status_code=400,
+            )
+        adapter = MqttBackend(
+            host=settings.mqtt_host, port=settings.mqtt_port,
+            username=settings.mqtt_username, password=settings.mqtt_password,
+            topic_prefix=settings.mqtt_topic_prefix,
+        )
+    else:
+        return JSONResponse({"error": f"Unbekanntes Backend '{backend}'."}, status_code=400)
+
+    try:
+        await adapter.connect()
+        entities = await adapter.discover_entities()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Sensor-Discovery fuer Backend '%s' fehlgeschlagen: %s", backend, exc)
+        return JSONResponse(
+            {"error": f"Verbindung fehlgeschlagen: {exc}"}, status_code=502
+        )
+    finally:
+        try:
+            await adapter.disconnect()
+        except Exception:  # noqa: BLE001
+            pass
+
+    return {
+        "entities": [
+            {"external_id": e.external_id, "friendly_name": e.friendly_name, "domain": e.domain}
+            for e in entities
+        ]
+    }
 
 
 @router.post("/settings/change-password")
