@@ -4,6 +4,7 @@ from typing import Optional
 
 from sqlmodel import Session, select
 
+from app.adapters.base import is_active_state
 from app.core.config import Settings
 from app.models import (
     Alert,
@@ -51,14 +52,10 @@ class RoutineEngine:
         device.last_seen_at = occurred_at.isoformat()
         session.add(device)
 
-        if device.person_id and self._is_active_state(state):
+        if device.person_id and is_active_state(state):
             self._touch_baseline(session, device.person_id, occurred_at)
 
         session.commit()
-
-    @staticmethod
-    def _is_active_state(state: str) -> bool:
-        return state.lower() in {"on", "open", "detected", "true", "1", "occupied"}
 
     def _touch_baseline(self, session: Session, person_id: int, occurred_at: datetime) -> None:
         day_type = _day_type(occurred_at)
@@ -233,7 +230,7 @@ class RoutineEngine:
                 Reading.occurred_at <= end,
             )
         ).all()
-        return sum(1 for r in readings if self._is_active_state(r.state))
+        return sum(1 for r in readings if is_active_state(r.state))
 
     def _average_bathroom_count(
         self, session: Session, person_id: int, now: datetime, days: int, exclude_last_night: bool

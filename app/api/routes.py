@@ -11,7 +11,18 @@ from app.adapters import HomeAssistantBackend, MqttBackend
 from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.security import hash_password, verify_password
-from app.models import Alert, AppSetting, BaselineBucket, Device, DeviceKind, BackendType, Person
+from app.models import (
+    Alert,
+    AppSetting,
+    BackendType,
+    BaselineBucket,
+    Device,
+    DeviceKind,
+    EmergencyContact,
+    EscalationEvent,
+    EscalationStatus,
+    Person,
+)
 
 logger = logging.getLogger("wohnwohlplus.api")
 
@@ -37,6 +48,12 @@ async def dashboard(request: Request):
         people = session.exec(select(Person).where(Person.active == True)).all()  # noqa: E712
         cards = []
         for person in people:
+            active_escalation = session.exec(
+                select(EscalationEvent).where(
+                    EscalationEvent.person_id == person.id,
+                    EscalationEvent.status == EscalationStatus.ACTIVE,
+                )
+            ).first()
             open_alerts = session.exec(
                 select(Alert)
                 .where(Alert.person_id == person.id, Alert.acknowledged_at == None)  # noqa: E711
@@ -45,16 +62,22 @@ async def dashboard(request: Request):
             device_count = len(
                 session.exec(select(Device).where(Device.person_id == person.id)).all()
             )
-            severity = "ok"
-            if any(a.severity == "critical" for a in open_alerts):
+            # Eine aktive Sturz-Eskalation ist immer dominant kritisch -
+            # unabhaengig davon, was die normalen Alerts sagen.
+            if active_escalation is not None:
+                severity = "critical"
+            elif any(a.severity == "critical" for a in open_alerts):
                 severity = "critical"
             elif open_alerts:
                 severity = "warning"
+            else:
+                severity = "ok"
             cards.append({
                 "person": person,
                 "open_alerts": open_alerts,
                 "device_count": device_count,
                 "severity": severity,
+                "active_escalation": active_escalation,
             })
         is_default_password = _is_default_password(session)
 
@@ -114,11 +137,13 @@ async def settings_page(
     with get_session() as session:
         people = session.exec(select(Person)).all()
         devices = session.exec(select(Device)).all()
+        contacts = session.exec(select(EmergencyContact).order_by(EmergencyContact.priority)).all()
         is_default_password = _is_default_password(session)
     return templates.TemplateResponse(
         "settings.html",
         {
             "request": request, "people": people, "devices": devices,
+            "contacts": contacts,
             "device_kinds": list(DeviceKind), "backend_types": list(BackendType),
             "is_default_password": is_default_password,
             "password_error": password_error,
@@ -161,6 +186,65 @@ async def create_device(
         session.add(device)
         session.commit()
     return RedirectResponse(url="/settings", status_code=303)
+
+
+@router.post("/settings/person/{person_id}/escalation")
+async def update_escalation_config(
+    person_id: int,
+    escalation_enabled: Optional[str] = Form(None),
+    fall_light_entities: str = Form(""),
+    fall_announcement_service: str = Form(""),
+    fall_announcement_target: str = Form(""),
+    fall_announcement_message: str = Form(""),
+    fall_lock_entity: str = Form(""),
+    fall_stage_timeout_minutes: int = Form(5),
+):
+    """Aktualisiert die Sturz-Eskalations-Konfiguration einer Person.
+    escalation_enabled kommt als Checkbox (nur im Formular vorhanden, wenn
+    angehakt) - daher ueber Form(None) statt bool, um 'nicht angehakt'
+    zuverlaessig zu erkennen."""
+    with get_session() as session:
+        person = session.get(Person, person_id)
+        if person is None:
+            return RedirectResponse(url="/settings", status_code=303)
+
+        person.escalation_enabled = escalation_enabled is not None
+        person.fall_light_entities = fall_light_entities.strip()
+        person.fall_announcement_service = fall_announcement_service.strip()
+        person.fall_announcement_target = fall_announcement_target.strip()
+        person.fall_announcement_message = fall_announcement_message.strip() or person.fall_announcement_message
+        person.fall_lock_entity = fall_lock_entity.strip()
+        person.fall_stage_timeout_minutes = max(1, fall_stage_timeout_minutes)
+        session.add(person)
+        session.commit()
+
+    return RedirectResponse(url="/settings#eskalation", status_code=303)
+
+
+@router.post("/settings/contact")
+async def create_contact(
+    person_id: int = Form(...),
+    name: str = Form(...),
+    telegram_chat_id: str = Form(...),
+    priority: int = Form(0),
+):
+    with get_session() as session:
+        contact = EmergencyContact(
+            person_id=person_id, name=name, telegram_chat_id=telegram_chat_id, priority=priority,
+        )
+        session.add(contact)
+        session.commit()
+    return RedirectResponse(url="/settings#eskalation", status_code=303)
+
+
+@router.post("/settings/contact/{contact_id}/delete")
+async def delete_contact(contact_id: int):
+    with get_session() as session:
+        contact = session.get(EmergencyContact, contact_id)
+        if contact is not None:
+            session.delete(contact)
+            session.commit()
+    return RedirectResponse(url="/settings#eskalation", status_code=303)
 
 
 @router.get("/settings/discover-entities")

@@ -61,6 +61,29 @@ class HomeAssistantBackend(SensorBackend):
             entities.append(DiscoveredEntity(external_id=entity_id, friendly_name=friendly, domain=domain))
         return entities
 
+    async def call_service(self, domain: str, service: str, entity_id: str, **kwargs) -> None:
+        """Ruft HA's REST-Service-Endpoint auf (POST /api/services/<domain>/
+        <service>). Nutzt bewusst eine EIGENE kurzlebige aiohttp-Session,
+        falls diese Instanz nicht ueber connect() (Dauerverbindung der
+        Runtime) laeuft, sondern ad-hoc fuer eine einzelne Aktion aus der
+        Escalation Engine erstellt wurde."""
+        own_session = self._session is None
+        session = self._session or aiohttp.ClientSession(headers=self._headers())
+        try:
+            payload = {"entity_id": entity_id, **kwargs}
+            async with session.post(
+                f"{self.base_url}/api/services/{domain}/{service}", json=payload
+            ) as resp:
+                if resp.status not in (200, 201):
+                    text = await resp.text()
+                    raise RuntimeError(
+                        f"HA-Service {domain}.{service} fuer {entity_id} fehlgeschlagen "
+                        f"(HTTP {resp.status}): {text[:300]}"
+                    )
+        finally:
+            if own_session:
+                await session.close()
+
     async def listen(self, on_event: EventCallback) -> None:
         """Verbindet sich per WebSocket, authentifiziert sich und
         abonniert state_changed-Events. Reconnect mit Backoff bei

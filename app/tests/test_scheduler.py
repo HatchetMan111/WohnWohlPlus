@@ -7,6 +7,7 @@ from sqlmodel import SQLModel, Session, create_engine
 from app.core.config import Settings
 from app.core.scheduler import CareOsRuntime
 from app.models import BackendType, Device, DeviceKind, Person
+from app.services.escalation_engine import EscalationEngine
 from app.services.notifier import Notifier
 from app.services.routine_engine import RoutineEngine
 
@@ -40,7 +41,8 @@ def db_engine(monkeypatch):
 def make_runtime(notifier, backend_silence_alert_hours=12):
     settings = Settings(backend_silence_alert_hours=backend_silence_alert_hours)
     routine_engine = RoutineEngine(settings, notifier)
-    return CareOsRuntime(settings, routine_engine)
+    escalation_engine = EscalationEngine(settings, notifier)
+    return CareOsRuntime(settings, routine_engine, escalation_engine)
 
 
 def _add_person_with_device(db_engine, backend=BackendType.HOME_ASSISTANT):

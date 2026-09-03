@@ -4,6 +4,7 @@ from .reading import Reading
 from .baseline import BaselineBucket
 from .alert import Alert, AlertType, AlertSeverity
 from .app_setting import AppSetting
+from .escalation import EmergencyContact, EscalationEvent, EscalationLogEntry, EscalationStatus
 
 __all__ = [
     "Person",
@@ -16,4 +17,8 @@ __all__ = [
     "AlertType",
     "AlertSeverity",
     "AppSetting",
+    "EmergencyContact",
+    "EscalationEvent",
+    "EscalationLogEntry",
+    "EscalationStatus",
 ]

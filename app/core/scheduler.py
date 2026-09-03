@@ -7,9 +7,11 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlmodel import select
 
 from app.adapters import SensorBackend, SensorEvent, build_backends
+from app.adapters.base import is_active_state
 from app.core.config import Settings
 from app.core.db import get_session
-from app.models import BackendType, Device, Person
+from app.models import BackendType, Device, DeviceKind, Person
+from app.services.escalation_engine import EscalationEngine
 from app.services.routine_engine import RoutineEngine
 
 logger = logging.getLogger("wohnwohlplus.scheduler")
@@ -20,9 +22,10 @@ class CareOsRuntime:
     periodischen Check-Scheduler. Wird beim FastAPI-Lifespan-Startup
     einmal instanziiert."""
 
-    def __init__(self, settings: Settings, routine_engine: RoutineEngine):
+    def __init__(self, settings: Settings, routine_engine: RoutineEngine, escalation_engine: EscalationEngine):
         self.settings = settings
         self.routine_engine = routine_engine
+        self.escalation_engine = escalation_engine
         self.backends: list[SensorBackend] = []
         self._tasks: list[asyncio.Task] = []
         self.ap_scheduler = AsyncIOScheduler()
@@ -69,6 +72,15 @@ class CareOsRuntime:
             "interval",
             minutes=30,
             id="backend_health",
+        )
+        # Bewusst deutlich haeufiger als die Routine-Checks: bei einer
+        # laufenden Sturz-Eskalation zaehlt jede Minute, waehrend die
+        # Bewegungsprofil-Checks in einem 15-30min-Takt voellig ausreichen.
+        self.ap_scheduler.add_job(
+            self._run_escalation_checks,
+            "interval",
+            minutes=1,
+            id="escalation_checks",
         )
         self.ap_scheduler.start()
         logger.info(
@@ -119,6 +131,27 @@ class CareOsRuntime:
                 # trotzdem geloggt auf DEBUG-Level.
                 logger.debug("Event von nicht zugeordnetem Sensor ignoriert: %s", event.external_id)
                 return
+
+            if device.kind == DeviceKind.FALL_DETECTION:
+                # Sturzsensoren gehen an die Escalation Engine statt an die
+                # normale Bewegungsprofil-Logik - eigenstaendiger Pfad, da
+                # es hier nicht um Baseline-Lernen geht, sondern um eine
+                # zeitkritische Notfallkette. last_seen_at wird trotzdem
+                # aktualisiert, damit die Geraete-Offline-Erkennung
+                # weiterhin funktioniert.
+                from app.models import Reading
+
+                session.add(Reading(device_id=device.id, state=event.state, occurred_at=event.occurred_at))
+                device.last_seen_at = event.occurred_at.isoformat()
+                session.add(device)
+                session.commit()
+
+                if is_active_state(event.state) and device.person_id:
+                    person = session.get(Person, device.person_id)
+                    if person is not None:
+                        await self.escalation_engine.handle_fall_event(session, person, device, event.occurred_at)
+                return
+
             self.routine_engine.record_event(session, device, event.state, event.occurred_at)
 
     async def _run_checks(self) -> None:
@@ -138,6 +171,14 @@ class CareOsRuntime:
                     await self.routine_engine.check_device_offline(session, person, now)
             except Exception:  # noqa: BLE001
                 logger.exception("Routine-Check fuer Person %s fehlgeschlagen", person.id)
+
+    async def _run_escalation_checks(self) -> None:
+        now = datetime.now()
+        try:
+            with get_session() as session:
+                await self.escalation_engine.check_pending_escalations(session, now)
+        except Exception:  # noqa: BLE001
+            logger.exception("Eskalations-Check fehlgeschlagen")
 
     async def _check_backend_health(self) -> None:
         """Watchdog fuer die Sensor-ANBINDUNG selbst (nicht fuer die

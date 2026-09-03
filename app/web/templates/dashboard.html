@@ -9,6 +9,15 @@
   </div>
 {% endif %}
 
+{% for c in cards %}
+  {% if c.active_escalation %}
+    <div class="alert-item critical" style="margin-bottom:12px; font-weight:600;">
+      🚨 SOEBEN: Möglicher Sturz bei {{ c.person.name }} erkannt – Eskalation läuft.
+      <a href="/emergency/{{ c.active_escalation.id }}?token={{ c.active_escalation.confirm_token }}">Details ansehen</a>
+    </div>
+  {% endif %}
+{% endfor %}
+
 {% if not cards %}
   <div class="empty-state">
     <p>Noch niemand angelegt.</p>

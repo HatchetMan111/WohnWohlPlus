@@ -10,6 +10,7 @@ class DeviceKind(str, enum.Enum):
     BATHROOM_MOTION = "bathroom_motion"  # Bewegungsmelder speziell im Bad/WC
     DOOR = "door"                # Tuer-/Fensterkontakt
     BED = "bed"                  # Bett-Sensor (Anwesenheit im Bett)
+    FALL_DETECTION = "fall_detection"  # mmWave-Sturzerkennung (z.B. Aqara FP2)
     OTHER = "other"
 
 

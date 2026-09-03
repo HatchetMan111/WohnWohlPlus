@@ -27,6 +27,13 @@ class DiscoveredEntity:
 EventCallback = Callable[[SensorEvent], Awaitable[None]]
 
 
+def is_active_state(state: str) -> bool:
+    """Ob ein State-String als 'aktiv/ausgeloest' zu werten ist (z.B.
+    Bewegung erkannt, Tuer offen) - gemeinsam genutzt von RoutineEngine
+    und CareOsRuntime, damit es nur eine Quelle der Wahrheit dafuer gibt."""
+    return state.lower() in {"on", "open", "detected", "true", "1", "occupied"}
+
+
 class SensorBackend(ABC):
     """Gemeinsames Interface fuer alle Sensor-Quellen. Die Engines
     arbeiten ausschliesslich gegen dieses Interface, nie gegen HA- oder
@@ -53,11 +60,13 @@ class SensorBackend(ABC):
     async def discover_entities(self) -> list[DiscoveredEntity]:
         """Liste verfuegbarer Sensoren fuer die Einrichtungs-UI."""
 
-    async def call_service(self, *args, **kwargs) -> None:
-        """Optionaler Hook fuer aktive Aktionen (Licht an, Tuer auf etc.).
-        Wird in der aktuellen MVP-Version (Feature 1) nicht benoetigt,
-        ist aber die Erweiterungsstelle fuer die Notruf-Eskalationskette
-        (Feature 2, geplant fuer eine spaetere Version)."""
+    async def call_service(self, domain: str, service: str, entity_id: str, **kwargs) -> None:
+        """Aktive Aktion ausloesen (Licht an, Tuer entriegeln, Durchsage
+        etc.) - fuer die Notruf-Eskalationskette (Feature 2). domain/
+        service folgen der Home-Assistant-Konvention (z.B. domain='light',
+        service='turn_on'), MQTT-Backends bilden das intern passend ab.
+        Muss bei Fehlschlag eine Exception werfen, damit die Escalation
+        Engine den Fehler protokollieren kann - NICHT still schlucken."""
         raise NotImplementedError(
             f"{self.name}-Backend unterstuetzt aktuell keine call_service()-Aktionen"
         )

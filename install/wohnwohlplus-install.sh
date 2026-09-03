@@ -214,6 +214,12 @@ WWP_TELEGRAM_CHAT_IDS=
 # Watchdog-Schwellwerte (Stunden)
 WWP_DEVICE_OFFLINE_HOURS=24
 WWP_BACKEND_SILENCE_HOURS=12
+
+# Feature 2 (Sturzerkennung/Notruf): Basis-URL fuer die Bestaetigen-/
+# Abbrechen-Links in den Telegram-Notfallnachrichten, z.B.
+# http://192.168.1.50:8099 - ohne Eintrag wird versucht, die Container-IP
+# selbst zu ermitteln (weniger zuverlaessig).
+WWP_PUBLIC_URL=
 EOF
   chmod 600 "${APP_DIR}/.env"
   ENV_JUST_CREATED=1

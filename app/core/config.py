@@ -69,6 +69,14 @@ class Settings(BaseModel):
         os.environ.get("WWP_BACKEND_SILENCE_HOURS", "12")
     )
 
+    # --- Sturzerkennung & Notruf-Eskalationskette (Feature 2) ---
+    # Basis-URL, unter der das Dashboard fuer Angehoerige erreichbar ist -
+    # wird fuer die Bestaetigen-/Abbrechen-Links in den Telegram-Nachrichten
+    # gebraucht. Ohne diesen Wert wird versucht, die Container-IP zur
+    # Laufzeit zu ermitteln (siehe escalation_engine.py) - fuer
+    # zuverlaessige Links aber ausdruecklich empfohlen, ihn zu setzen.
+    public_base_url: Optional[str] = os.environ.get("WWP_PUBLIC_URL")
+
     def telegram_chat_id_list(self) -> list[str]:
         return [c.strip() for c in self.telegram_chat_ids.split(",") if c.strip()]
 

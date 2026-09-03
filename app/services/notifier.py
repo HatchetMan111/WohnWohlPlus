@@ -13,6 +13,14 @@ class Notifier(ABC):
     async def send(self, message: str) -> None:
         ...
 
+    async def send_to(self, target: str, message: str) -> None:
+        """Gezielt an EINEN Empfaenger senden (fuer die Eskalationskette,
+        die Notfallkontakte einzeln nacheinander benachrichtigt statt an
+        alle konfigurierten Kanaele zu broadcasten). Default-Implementierung
+        faellt auf den Broadcast zurueck, falls ein Notifier kein gezieltes
+        Senden unterstuetzt (z.B. NullNotifier)."""
+        await self.send(message)
+
 
 class TelegramNotifier(Notifier):
     """MVP-Benachrichtigungskanal. Nutzung: Telegram-Bot ueber @BotFather
@@ -45,6 +53,19 @@ class TelegramNotifier(Notifier):
                         chat_id, resp.status_code, resp.text[:300],
                     )
                     resp.raise_for_status()
+
+    async def send_to(self, target: str, message: str) -> None:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.post(
+                f"{self.API_BASE}/bot{self.bot_token}/sendMessage",
+                json={"chat_id": target, "text": message},
+            )
+            if resp.status_code != 200:
+                logger.error(
+                    "Telegram-Versand an %s fehlgeschlagen (HTTP %s): %s",
+                    target, resp.status_code, resp.text[:300],
+                )
+                resp.raise_for_status()
 
 
 class NullNotifier(Notifier):

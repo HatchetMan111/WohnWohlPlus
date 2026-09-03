@@ -75,12 +75,24 @@ Enthalten:
   das schon vorher existierte, war aber nicht ans UI angebunden) - das
   Sensor-Formular fuellt `external_id`/`name` daraus per Dropdown statt
   manueller Eingabe.
+- **Feature 2: Sturzerkennung & Notruf-Eskalationskette**
+  (`app/services/escalation_engine.py`): Sensor mit `DeviceKind.FALL_DETECTION`
+  ausgeloest -> Licht an + optionale Durchsage (best effort, `call_service()`
+  jetzt in HA-/MQTT-Adapter implementiert) -> Notfallkontakte der Reihe
+  nach (Prioritaet) per Telegram benachrichtigen, mit Link auf eine
+  oeffentliche (nicht eingeloggte) Statusseite `/emergency/{id}?token=...`
+  zum Bestaetigen/Abbrechen -> Timeout ohne Reaktion eskaliert zum
+  naechsten Kontakt -> alle Kontakte erschoepft UND ein Smart-Lock-Entity
+  konfiguriert -> Tuer wird entriegelt. Ohne konfiguriertes Lock passiert
+  am Ende physisch nichts von selbst (sicherer Default). Komplett
+  audit-geloggt (`EscalationLogEntry`). Konfiguration pro Person unter
+  Einstellungen (Ankerpunkt `#eskalation`), inkl. Notfallkontakt-Verwaltung.
+  Bestaetigen-/Abbrechen-Aktionen sind bewusst NUR per POST ausloesbar
+  (nicht per GET), damit Link-Vorschau-Bots in Messenger-Apps keine
+  versehentliche Aktion ausloesen - die GET-Statusseite zeigt nur an und
+  bietet Buttons/Formulare fuer die eigentliche Aktion.
 
 Bewusst NICHT enthalten (naechste Ausbaustufe, siehe Projekt-Issues):
-- Sturzerkennung + Eskalationskette (Licht/Durchsage/Anrufliste/Smart-Lock)
-  - Die Erweiterungsstelle dafuer ist `SensorBackend.call_service()` sowie
-    ein neuer `services/escalation_engine.py` als State Machine, analog
-    zu `routine_engine.py` aufgebaut.
 - Weitere Notify-Kanaele (ntfy, E-Mail) - `Notifier`-Interface ist dafuer
   vorbereitet (`app/services/notifier.py`).
 - Interaktives Setup-Wizard (whiptail) im Host-Script - aktuell nicht-

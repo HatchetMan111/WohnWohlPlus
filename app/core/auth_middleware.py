@@ -8,8 +8,13 @@ from starlette.responses import RedirectResponse
 #  - /login: sonst koennte man sich nie einloggen.
 #  - /static/*: CSS fuer die Login-Seite selbst muss ladbar sein, enthaelt
 #    keine Nutzerdaten.
+#  - /emergency/*: Bestaetigen-/Abbrechen-Links aus Telegram-Notfall-
+#    nachrichten - Sicherheit hier ueber einen unratbaren Token in der
+#    URL (siehe EscalationEvent.confirm_token), NICHT ueber Login, damit
+#    Angehoerige direkt aus der Nachricht heraus reagieren koennen ohne
+#    sich vorher einzuloggen.
 PUBLIC_PATHS = {"/login", "/healthz"}
-PUBLIC_PREFIXES = ("/static/",)
+PUBLIC_PREFIXES = ("/static/", "/emergency/")
 
 
 class AuthMiddleware(BaseHTTPMiddleware):

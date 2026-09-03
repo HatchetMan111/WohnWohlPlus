@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Notfall – WohnWohlPlus</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="top-bar"><h1>WohnWohlPlus – Notfall</h1></div>
+  <main>
+
+    {% if not event %}
+      <div class="form-panel">
+        <h3>Link ungültig</h3>
+        <p>Dieser Link ist ungültig oder abgelaufen.</p>
+      </div>
+    {% else %}
+      <div class="form-panel">
+        <h3>{{ person.name if person else "Unbekannt" }}</h3>
+
+        {% if action_message %}
+          <p style="color: var(--color-ok); font-weight: 600;">{{ action_message }}</p>
+        {% endif %}
+
+        <p>
+          Status:
+          {% if event.status.value == "active" %}
+            <strong style="color: var(--color-critical);">Aktiv – wartet auf Bestätigung</strong>
+          {% elif event.status.value == "confirmed" %}
+            <strong style="color: var(--color-ok);">Bestätigt{% if event.resolved_by %} von {{ event.resolved_by }}{% endif %}</strong>
+          {% elif event.status.value == "cancelled" %}
+            <strong>Als Fehlalarm abgebrochen</strong>
+          {% elif event.status.value == "lock_opened" %}
+            <strong style="color: var(--color-critical);">Tür für Rettungsdienst entriegelt</strong>
+          {% else %}
+            <strong>Abgeschlossen (kein Kontakt hat reagiert)</strong>
+          {% endif %}
+        </p>
+
+        {% if event.status.value == "active" %}
+          <form method="post" action="/emergency/{{ event.id }}/confirm" style="margin-top:16px;">
+            <input type="hidden" name="token" value="{{ token }}">
+            <label for="confirmed_by">Dein Name</label>
+            <input type="text" id="confirmed_by" name="confirmed_by" placeholder="z.B. Anna" required>
+            <button type="submit">Ich kümmere mich darum</button>
+          </form>
+          <form method="post" action="/emergency/{{ event.id }}/cancel" style="margin-top:10px;">
+            <input type="hidden" name="token" value="{{ token }}">
+            <button type="submit" style="background:var(--color-text-muted);">Fehlalarm – alles gut</button>
+          </form>
+        {% endif %}
+
+        <h3 style="margin-top:24px;">Verlauf</h3>
+        <ul class="alert-list">
+          {% for entry in log_entries %}
+            <li class="alert-item">
+              {{ entry.message }}
+              <span class="alert-time">{{ entry.occurred_at.strftime('%d.%m. %H:%M:%S') }} Uhr</span>
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+
+  </main>
+  <footer style="max-width:1080px;margin:0 auto;padding:20px 40px 40px;color:var(--color-text-muted);font-size:0.82rem;">
+    ⚠️ Kein Medizinprodukt, kein zertifiziertes Hausnotrufsystem. Bei akuten Notfällen immer zusätzlich den Notruf (112) rufen.
+  </footer>
+</body>
+</html>

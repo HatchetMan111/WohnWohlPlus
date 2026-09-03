@@ -7,11 +7,13 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.auth_routes import router as auth_router
+from app.api.emergency_routes import router as emergency_router
 from app.api.routes import router
 from app.core.auth_middleware import AuthMiddleware
 from app.core.config import get_settings
 from app.core.db import init_db
 from app.core.scheduler import CareOsRuntime
+from app.services.escalation_engine import EscalationEngine
 from app.services.notifier import build_notifier
 from app.services.routine_engine import RoutineEngine
 
@@ -40,7 +42,8 @@ async def lifespan(app: FastAPI):
 
     notifier = build_notifier(settings)
     routine_engine = RoutineEngine(settings, notifier)
-    _runtime = CareOsRuntime(settings, routine_engine)
+    escalation_engine = EscalationEngine(settings, notifier)
+    _runtime = CareOsRuntime(settings, routine_engine, escalation_engine)
     await _runtime.start()
 
     logger.info("WohnWohlPlus bereit unter http://%s:%s", settings.web_host, settings.web_port)
@@ -53,6 +56,7 @@ app = FastAPI(title="WohnWohlPlus", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/web/static"), name="static")
 app.include_router(router)
 app.include_router(auth_router)
+app.include_router(emergency_router)
 
 # Reihenfolge ist wichtig: Middleware, die zuletzt via add_middleware()
 # hinzugefuegt wird, liegt AUSSEN und laeuft bei eingehenden Requests

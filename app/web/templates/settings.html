@@ -141,6 +141,92 @@
 })();
 </script>
 
+<div class="form-panel" id="eskalation">
+  <h3>Sturzerkennung &amp; Notruf-Eskalation</h3>
+  <p class="meta">
+    Voraussetzung: ein Sensor mit Art "fall_detection" ist der jeweiligen
+    Person zugeordnet (siehe "Neuer Sensor" oben). Tür-Entriegelung nur,
+    wenn hier explizit ein Lock-Sensor eingetragen wird – ohne Eintrag
+    passiert am Ende der Kette physisch nichts von selbst.
+  </p>
+
+  {% for p in people %}
+    <details style="margin-top:14px; border-top:1px solid var(--color-border); padding-top:14px;">
+      <summary style="cursor:pointer; font-weight:600;">
+        {{ p.name }}
+        {% if p.escalation_enabled %}<span style="color:var(--color-ok);">● aktiviert</span>
+        {% else %}<span style="color:var(--color-text-muted);">○ deaktiviert</span>{% endif %}
+      </summary>
+      <form method="post" action="/settings/person/{{ p.id }}/escalation" style="margin-top:10px;">
+        <label style="display:flex; align-items:center; gap:8px;">
+          <input type="checkbox" name="escalation_enabled" value="1" {% if p.escalation_enabled %}checked{% endif %} style="width:auto;">
+          Eskalationskette für {{ p.name }} aktivieren
+        </label>
+
+        <label for="fall_light_entities_{{ p.id }}">Lichter beim Sturz einschalten (HA-entity_ids, kommagetrennt)</label>
+        <input type="text" id="fall_light_entities_{{ p.id }}" name="fall_light_entities"
+               value="{{ p.fall_light_entities }}" placeholder="light.flur, light.wohnzimmer">
+
+        <label for="fall_announcement_service_{{ p.id }}">Durchsage-Service (optional, z.B. tts.cloud_say)</label>
+        <input type="text" id="fall_announcement_service_{{ p.id }}" name="fall_announcement_service"
+               value="{{ p.fall_announcement_service }}" placeholder="tts.cloud_say">
+        <label for="fall_announcement_target_{{ p.id }}">Durchsage-Zielgerät (z.B. media_player.flur)</label>
+        <input type="text" id="fall_announcement_target_{{ p.id }}" name="fall_announcement_target"
+               value="{{ p.fall_announcement_target }}" placeholder="media_player.flur">
+        <label for="fall_announcement_message_{{ p.id }}">Durchsage-Text</label>
+        <input type="text" id="fall_announcement_message_{{ p.id }}" name="fall_announcement_message"
+               value="{{ p.fall_announcement_message }}">
+
+        <label for="fall_lock_entity_{{ p.id }}">Smart Lock für Notfall-Entriegelung (leer = nie automatisch entriegeln)</label>
+        <input type="text" id="fall_lock_entity_{{ p.id }}" name="fall_lock_entity"
+               value="{{ p.fall_lock_entity }}" placeholder="lock.haustuer">
+
+        <label for="fall_stage_timeout_minutes_{{ p.id }}">Minuten bis zur Eskalation zum nächsten Kontakt</label>
+        <input type="number" id="fall_stage_timeout_minutes_{{ p.id }}" name="fall_stage_timeout_minutes"
+               value="{{ p.fall_stage_timeout_minutes }}" min="1" style="width:100px;">
+
+        <button type="submit">Speichern</button>
+      </form>
+    </details>
+  {% endfor %}
+</div>
+
+<div class="form-panel">
+  <h3>Notfallkontakte (Anrufliste)</h3>
+  <p class="meta">Werden der Reihe nach (niedrigste Priorität zuerst) benachrichtigt, bis jemand bestätigt.</p>
+  <form method="post" action="/settings/contact">
+    <label for="contact_person_id">Person</label>
+    <select name="person_id" id="contact_person_id" required>
+      {% for p in people %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+    </select>
+    <label for="contact_name">Name</label>
+    <input type="text" id="contact_name" name="name" required placeholder="z.B. Tochter Anna">
+    <label for="contact_chat_id">Telegram Chat-ID</label>
+    <input type="text" id="contact_chat_id" name="telegram_chat_id" required placeholder="z.B. 123456789">
+    <label for="contact_priority">Priorität (0 = zuerst)</label>
+    <input type="number" id="contact_priority" name="priority" value="0" min="0" style="width:100px;">
+    <button type="submit">Kontakt anlegen</button>
+  </form>
+
+  <table style="margin-top:16px;">
+    <tr><th>Person</th><th>Name</th><th>Chat-ID</th><th>Priorität</th><th></th></tr>
+    {% for c in contacts %}
+      {% set owner = people | selectattr('id', 'equalto', c.person_id) | list | first %}
+      <tr>
+        <td>{{ owner.name if owner else "–" }}</td>
+        <td>{{ c.name }}</td>
+        <td><code>{{ c.telegram_chat_id }}</code></td>
+        <td>{{ c.priority }}</td>
+        <td>
+          <form class="inline" method="post" action="/settings/contact/{{ c.id }}/delete">
+            <button type="submit" style="background:var(--color-critical); padding:4px 10px; font-size:0.85rem;">Entfernen</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+  </table>
+</div>
+
 <div class="form-panel">
   <h3>Übersicht</h3>
   <table>

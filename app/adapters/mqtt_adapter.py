@@ -79,6 +79,29 @@ class MqttBackend(SensorBackend):
             logger.warning("MQTT-Discovery fehlgeschlagen: %s", exc)
         return list(found.values())
 
+    # Best-effort-Mapping HA-artiger domain/service-Paare auf
+    # Zigbee2MQTT-uebliche Set-Payloads. Andere MQTT-Konventionen
+    # (nicht Zigbee2MQTT) muessten hier ergaenzt werden - bewusst klein
+    # gehalten statt spekulativ auf alle denkbaren Setups zu raten.
+    _SERVICE_PAYLOADS = {
+        ("light", "turn_on"): {"state": "ON"},
+        ("light", "turn_off"): {"state": "OFF"},
+        ("lock", "unlock"): {"state": "UNLOCK"},
+        ("lock", "lock"): {"state": "LOCK"},
+    }
+
+    async def call_service(self, domain: str, service: str, entity_id: str, **kwargs) -> None:
+        """Publiziert auf '<entity_id>/set' (Zigbee2MQTT-Konvention:
+        entity_id ist hier das Basis-Topic des Geraets, wie bei der
+        Sensor-Zuordnung hinterlegt)."""
+        payload = self._SERVICE_PAYLOADS.get((domain, service), kwargs or {"state": "ON"})
+        topic = f"{entity_id}/set"
+        async with aiomqtt.Client(
+            hostname=self.host, port=self.port,
+            username=self.username, password=self.password,
+        ) as client:
+            await client.publish(topic, payload=json.dumps(payload))
+
     async def listen(self, on_event: EventCallback) -> None:
         backoff = 2
         while not self._stop:
