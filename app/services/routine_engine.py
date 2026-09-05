@@ -10,6 +10,7 @@ from app.models import (
     Alert,
     AlertSeverity,
     AlertType,
+    AppSetting,
     BaselineBucket,
     Device,
     DeviceKind,
@@ -187,6 +188,124 @@ class RoutineEngine:
                 device_id=device.id,
             )
 
+    async def check_activity_trend(self, session: Session, person: Person, now: datetime) -> None:
+        """Vergleicht die durchschnittliche Tagesaktivitaet der letzten
+        trend_recent_days Tage mit den trend_baseline_days Tagen davor.
+        Bewusst getrennt von check_morning_activity: dort geht es um
+        einen akuten Ausfall AN EINEM Tag, hier um einen langsamen
+        Rueckgang UEBER WOCHEN (z.B. beginnende Gebrechlichkeit) - ein
+        Muster, das die Tages-Checks systematisch nicht erkennen koennen,
+        weil jeder einzelne Tag fuer sich noch 'normal genug' aussehen kann."""
+        device_ids = session.exec(
+            select(Device.id).where(Device.person_id == person.id, Device.enabled == True)  # noqa: E712
+        ).all()
+        if not device_ids:
+            return
+
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        window_start = today_start - timedelta(
+            days=self.settings.trend_recent_days + self.settings.trend_baseline_days
+        )
+        readings = session.exec(
+            select(Reading).where(
+                Reading.device_id.in_(device_ids),
+                Reading.occurred_at >= window_start,
+                Reading.occurred_at < today_start,  # heute ausschliessen (noch unvollstaendiger Tag)
+            )
+        ).all()
+
+        daily_counts: dict = {}
+        for r in readings:
+            if not is_active_state(r.state):
+                continue
+            day = r.occurred_at.date()
+            daily_counts[day] = daily_counts.get(day, 0) + 1
+
+        recent_days = [(today_start - timedelta(days=i)).date() for i in range(1, self.settings.trend_recent_days + 1)]
+        baseline_days = [
+            (today_start - timedelta(days=i)).date()
+            for i in range(
+                self.settings.trend_recent_days + 1,
+                self.settings.trend_recent_days + self.settings.trend_baseline_days + 1,
+            )
+        ]
+
+        recent_avg = sum(daily_counts.get(d, 0) for d in recent_days) / len(recent_days)
+        baseline_avg = sum(daily_counts.get(d, 0) for d in baseline_days) / len(baseline_days)
+
+        if baseline_avg < self.settings.trend_min_baseline_avg:
+            return  # zu wenig Basisdaten fuer eine sinnvolle Aussage
+
+        if recent_avg >= baseline_avg * self.settings.trend_decline_factor:
+            return  # kein deutlicher Rueckgang
+
+        if self._alert_already_sent_recently(session, person.id, AlertType.GENERAL_INACTIVITY, now, within_days=7):
+            return
+
+        message = (
+            f"{person.name}: Die Aktivität hat sich in den letzten {self.settings.trend_recent_days} Tagen "
+            f"deutlich verringert (Schnitt {recent_avg:.1f}/Tag) gegenüber den "
+            f"{self.settings.trend_baseline_days} Tagen davor (Schnitt {baseline_avg:.1f}/Tag). "
+            "Das ist eine statistische Beobachtung, keine Diagnose - kann aber ein früher Hinweis "
+            "auf eine gesundheitliche Veränderung sein. Ein Gespräch oder Arztbesuch könnte sinnvoll sein."
+        )
+        await self._raise_alert(session, person, AlertType.GENERAL_INACTIVITY, AlertSeverity.INFO, message)
+
+    async def maybe_send_weekly_report(self, session: Session, now: datetime) -> None:
+        """Verschickt hoechstens einmal pro Woche einen zusammenfassenden
+        Ueberblick - bewusst beruhigend formuliert statt nur reaktiv bei
+        Alarmen zu melden: 'diese Woche war alles wie erwartet' baut auf
+        Dauer mehr Vertrauen auf als Alarm-Stille, die man auch als
+        'App tot?' missverstehen koennte (siehe dazu auch den separaten
+        Backend-Watchdog)."""
+        setting = session.get(AppSetting, "last_weekly_report_sent_at")
+        if setting is not None:
+            last_sent = datetime.fromisoformat(setting.value)
+            if (now - last_sent).days < 7:
+                return
+
+        people = session.exec(select(Person).where(Person.active == True)).all()  # noqa: E712
+        if not people:
+            return  # niemand angelegt - nichts zu berichten
+
+        report = self._build_weekly_report(session, people, now)
+        try:
+            await self.notifier.send(report)
+        except Exception:  # noqa: BLE001
+            logger.exception("Wochenbericht konnte nicht versendet werden - Versuch beim naechsten Check")
+            return  # NICHT als gesendet vermerken, damit es beim naechsten Lauf erneut versucht wird
+
+        if setting is None:
+            session.add(AppSetting(key="last_weekly_report_sent_at", value=now.isoformat()))
+        else:
+            setting.value = now.isoformat()
+            session.add(setting)
+        session.commit()
+
+    def _build_weekly_report(self, session: Session, people: list[Person], now: datetime) -> str:
+        week_start = now - timedelta(days=7)
+        lines = [f"📅 Wochenüberblick ({week_start.strftime('%d.%m.')}–{now.strftime('%d.%m.')})"]
+
+        for person in people:
+            alerts = session.exec(
+                select(Alert).where(Alert.person_id == person.id, Alert.created_at >= week_start)
+            ).all()
+            if not alerts:
+                lines.append(f"\n{person.name}: Alles wie erwartet, keine besonderen Hinweise diese Woche.")
+                continue
+
+            by_type: dict[AlertType, int] = {}
+            for a in alerts:
+                by_type[a.type] = by_type.get(a.type, 0) + 1
+            summary = ", ".join(f"{count}x {t.value}" for t, count in by_type.items())
+            lines.append(f"\n{person.name}: {len(alerts)} Hinweis(e) diese Woche ({summary}).")
+
+        lines.append(
+            "\nAutomatische Zusammenfassung, keine medizinische Einschätzung - "
+            "bei Unsicherheit persönlich nachfragen."
+        )
+        return "\n".join(lines)
+
     # ---------- interne Hilfsfunktionen ----------
 
     def _activity_since(self, session: Session, person_id: int, start: datetime, end: datetime) -> bool:
@@ -252,6 +371,23 @@ class RoutineEngine:
                 Alert.person_id == person_id,
                 Alert.type == alert_type,
                 Alert.created_at >= day_start,
+            ).limit(1)
+        ).first()
+        return existing is not None
+
+    def _alert_already_sent_recently(
+        self, session: Session, person_id: int, alert_type: AlertType, now: datetime, within_days: int
+    ) -> bool:
+        """Wie _alert_already_sent_today, aber mit rollierendem
+        Tage-Fenster statt Kalendertag-Grenze - fuer Alerts wie den
+        Trend-Rueckgang, die sich naturgemaess langsam aendern und nicht
+        taeglich neu gemeldet werden sollen."""
+        cutoff = now - timedelta(days=within_days)
+        existing = session.exec(
+            select(Alert).where(
+                Alert.person_id == person_id,
+                Alert.type == alert_type,
+                Alert.created_at >= cutoff,
             ).limit(1)
         ).first()
         return existing is not None

@@ -49,7 +49,7 @@ class MqttBackend(SensorBackend):
     async def disconnect(self) -> None:
         self._stop = True
 
-    async def discover_entities(self) -> list[DiscoveredEntity]:
+    async def discover_entities(self, domains: Optional[set[str]] = None) -> list[DiscoveredEntity]:
         """Lauscht kurz auf den Prefix und sammelt Topics, unter denen
         bereits Nachrichten gesehen wurden. Fuer eine vollstaendigere
         Geraeteliste kann alternativ die Zigbee2MQTT-Bridge-Topic

@@ -91,6 +91,31 @@ Enthalten:
   (nicht per GET), damit Link-Vorschau-Bots in Messenger-Apps keine
   versehentliche Aktion ausloesen - die GET-Statusseite zeigt nur an und
   bietet Buttons/Formulare fuer die eigentliche Aktion.
+- **Test-Alarm-Modus:** `EscalationEngine.handle_fall_event(..., is_test=True)`
+  durchlaeuft dieselbe Kette wie ein echter Sturz (Licht, Durchsage,
+  Kontakt-Benachrichtigung mit "TEST-ALARM"-Praefix), aber
+  `_exhaust_escalation()` fuehrt bei `event.is_test=True` NIEMALS die
+  echte `call_service("lock", "unlock", ...)`-Aktion aus, unabhaengig
+  von der Konfiguration - dedizierter Test dafuer
+  (`test_test_alarm_never_actually_unlocks_door`). Ausloesbar per
+  `POST /settings/person/{id}/test-alarm`, findet den ersten
+  `FALL_DETECTION`-Sensor der Person automatisch.
+- **HA-Aktions-Picker:** `discover_entities()` akzeptiert jetzt einen
+  optionalen `domains`-Filter (`SENSOR_DOMAINS` fuer den Sensor-Picker,
+  `ACTION_DOMAINS = {light, lock, media_player}` fuer die Eskalations-
+  Konfigfelder) - derselbe `/settings/discover-entities`-Endpoint bedient
+  beide Picker-Arten ueber den zusaetzlichen Query-Parameter `domains`.
+- **Trend-Erkennung** (`RoutineEngine.check_activity_trend()`): vergleicht
+  Tagesaktivitaet der letzten `trend_recent_days` mit den
+  `trend_baseline_days` davor, Alert-Typ `GENERAL_INACTIVITY` (war im
+  Modell schon vorbereitet, jetzt implementiert). Dedupe ueber 7 Tage
+  via neuer generischer `_alert_already_sent_recently()`-Hilfsfunktion.
+- **Woechentlicher Ruhebericht** (`RoutineEngine.maybe_send_weekly_report()`):
+  Zeitpunkt des letzten Versands liegt in der neuen generischen
+  `AppSetting`-Tabelle (Key-Value, urspruenglich fuers Admin-Passwort
+  gebaut, jetzt zweitverwendet), Versand-Fehler markieren NICHT als
+  gesendet (naechster Check versucht's erneut statt eine Woche zu
+  verpassen).
 
 Bewusst NICHT enthalten (naechste Ausbaustufe, siehe Projekt-Issues):
 - Weitere Notify-Kanaele (ntfy, E-Mail) - `Notifier`-Interface ist dafuer
@@ -101,13 +126,33 @@ Bewusst NICHT enthalten (naechste Ausbaustufe, siehe Projekt-Issues):
   Formular-Token. Fuer reinen LAN-Betrieb ein akzeptables Risiko, sollte
   aber nachgeruestet werden, falls das Dashboard je ueber das Heimnetz
   hinaus erreichbar gemacht wird.
-- Schema-Migrationen: neue Spalten (z.B. `Alert.device_id`,
-  `Device.created_at`) werden nur bei einer FRISCHEN SQLite-DB automatisch
-  angelegt (`SQLModel.metadata.create_all()`). Bei einem Update auf eine
-  bestehende Installation mit ausgefuellter DB muessten fehlende Spalten
-  aktuell manuell nachgezogen werden (z.B. per `ALTER TABLE`) oder die DB
-  neu aufgebaut werden - ein echtes Migrationswerkzeug (z.B. Alembic) ist
-  fuer eine spaetere Version vorgesehen.
+
+## Schema-Migrationen (Alembic)
+
+Seit dieser Version verwaltet Alembic das Datenbankschema statt eines
+blinden `SQLModel.metadata.create_all()`. `app/core/db.py::init_db()`
+ruft beim Start automatisch `alembic upgrade head` auf (programmatisch,
+kein manueller Schritt noetig) - sowohl bei einer frischen als auch bei
+einer bereits migrierten DB (idempotent).
+
+- `alembic.ini` + `migrations/` liegen im Repo-Root (nicht in `app/`),
+  da `APP_DIR` beim Deployment der komplette Repo-Inhalt ist.
+- `migrations/env.py` liest den DB-Pfad aus denselben Settings wie die
+  App selbst (`WWP_DB_PATH`), nicht aus einer separaten URL in
+  `alembic.ini` - Migrationen laufen garantiert gegen dieselbe DB.
+- `render_as_batch=True`, da SQLite `ALTER TABLE` nur eingeschraenkt
+  unterstuetzt (Spalten hinzufuegen etc. brauchen den Batch-Modus).
+- **Neue Migration erzeugen** (nach Modell-Änderung):
+  ```bash
+  cd /opt/wohnwohlplus
+  .venv/bin/alembic revision --autogenerate -m "beschreibung"
+  ```
+  Die generierte Datei in `migrations/versions/` IMMER manuell
+  gegenlesen - Autogenerate erkennt nicht alles zuverlaessig (z.B.
+  reine Datentyp-Aenderungen ohne Spaltenumbenennung).
+- Das Mako-Template (`migrations/script.py.mako`) wurde um
+  `import sqlmodel` ergaenzt - ohne das wirft eine generierte Migration
+  mit SQLModel-Spaltentypen (z.B. `AutoString`) einen `NameError`.
 
 ## Zeitzone
 

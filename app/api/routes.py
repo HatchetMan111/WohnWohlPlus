@@ -11,6 +11,7 @@ from app.adapters import HomeAssistantBackend, MqttBackend
 from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.security import hash_password, verify_password
+from app.services.notifier import build_notifier
 from app.models import (
     Alert,
     AppSetting,
@@ -133,6 +134,8 @@ async def settings_page(
     request: Request,
     password_error: Optional[str] = None,
     password_changed: Optional[str] = None,
+    test_alarm_sent: Optional[str] = None,
+    test_alarm_error: Optional[str] = None,
 ):
     with get_session() as session:
         people = session.exec(select(Person)).all()
@@ -148,6 +151,8 @@ async def settings_page(
             "is_default_password": is_default_password,
             "password_error": password_error,
             "password_changed": bool(password_changed),
+            "test_alarm_sent": bool(test_alarm_sent),
+            "test_alarm_error": test_alarm_error,
         },
     )
 
@@ -221,6 +226,40 @@ async def update_escalation_config(
     return RedirectResponse(url="/settings#eskalation", status_code=303)
 
 
+@router.post("/settings/person/{person_id}/test-alarm")
+async def trigger_test_alarm(person_id: int):
+    """Loest einen Test-Alarm aus: komplette Eskalationskette (Licht,
+    Durchsage, erster Kontakt per Telegram) laeuft wirklich, aber die
+    finale Tuer-Entriegelung wird NIE wirklich ausgefuehrt (siehe
+    EscalationEngine._exhaust_escalation) - so kann das Setup gefahrlos
+    verifiziert werden. Funktioniert auch, wenn die Eskalation fuer diese
+    Person noch nicht dauerhaft aktiviert ist."""
+    from app.services.escalation_engine import EscalationEngine
+
+    with get_session() as session:
+        person = session.get(Person, person_id)
+        if person is None:
+            return RedirectResponse(url="/settings#eskalation", status_code=303)
+
+        device = session.exec(
+            select(Device).where(
+                Device.person_id == person_id, Device.kind == DeviceKind.FALL_DETECTION,
+            )
+        ).first()
+        if device is None:
+            return RedirectResponse(
+                url="/settings?test_alarm_error=Kein+Sturzsensor+(fall_detection)+fuer+diese+Person+angelegt.#eskalation",
+                status_code=303,
+            )
+
+        settings = get_settings()
+        notifier = build_notifier(settings)
+        engine = EscalationEngine(settings, notifier)
+        await engine.handle_fall_event(session, person, device, datetime.now(), is_test=True)
+
+    return RedirectResponse(url="/settings?test_alarm_sent=1#eskalation", status_code=303)
+
+
 @router.post("/settings/contact")
 async def create_contact(
     person_id: int = Form(...),
@@ -248,14 +287,18 @@ async def delete_contact(contact_id: int):
 
 
 @router.get("/settings/discover-entities")
-async def discover_entities(backend: str):
+async def discover_entities(backend: str, domains: Optional[str] = None):
     """Verbindet sich kurz mit dem konfigurierten HA-/MQTT-Backend und
     liefert die verfuegbaren Sensoren als JSON - fuer die Live-Auswahl im
     Sensor-Formular unter Einstellungen, statt entity_id/Topic von Hand
     abzutippen. Baut dafuer eine EIGENE, kurzlebige Verbindung auf (nicht
     die dauerhafte aus CareOsRuntime), damit die laufende Event-Erfassung
-    davon unberuehrt bleibt."""
+    davon unberuehrt bleibt. domains (kommagetrennt, z.B. 'light,lock')
+    schraenkt bei HA die zurueckgegebenen Domains ein - genutzt vom
+    Eskalations-Konfig-Picker (Licht/Lock/Media-Player) statt dem
+    Standard-Sensor-Set."""
     settings = get_settings()
+    domain_set = {d.strip() for d in domains.split(",") if d.strip()} if domains else None
 
     if backend == "home_assistant":
         if not settings.ha_base_url or not settings.ha_token:
@@ -280,7 +323,7 @@ async def discover_entities(backend: str):
 
     try:
         await adapter.connect()
-        entities = await adapter.discover_entities()
+        entities = await adapter.discover_entities(domains=domain_set)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Sensor-Discovery fuer Backend '%s' fehlgeschlagen: %s", backend, exc)
         return JSONResponse(

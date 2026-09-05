@@ -69,6 +69,21 @@ class Settings(BaseModel):
         os.environ.get("WWP_BACKEND_SILENCE_HOURS", "12")
     )
 
+    # --- Trend-Erkennung (schleichender Aktivitaetsrueckgang) ---
+    # Vergleicht den Aktivitaets-Schnitt der letzten trend_recent_days
+    # Tage mit dem Schnitt der trend_baseline_days Tage DAVOR - getrennt
+    # von der akuten "heute nichts erkannt"-Pruefung, die schnelle
+    # Tagesausfaelle findet, waehrend dies auf einen langsamen Rueckgang
+    # ueber Wochen zielt (z.B. beginnende Gebrechlichkeit).
+    trend_recent_days: int = int(os.environ.get("WWP_TREND_RECENT_DAYS", "7"))
+    trend_baseline_days: int = int(os.environ.get("WWP_TREND_BASELINE_DAYS", "21"))
+    # Ab welchem Verhaeltnis (recent/baseline) ein Rueckgang als
+    # auffaellig gilt - 0.5 = mindestens 50% weniger Aktivitaet.
+    trend_decline_factor: float = float(os.environ.get("WWP_TREND_DECLINE_FACTOR", "0.5"))
+    # Baseline muss mindestens so viel Aktivitaet/Tag im Schnitt gehabt
+    # haben, sonst ist die Datenbasis zu duenn fuer eine sinnvolle Aussage.
+    trend_min_baseline_avg: float = float(os.environ.get("WWP_TREND_MIN_BASELINE_AVG", "1.0"))
+
     # --- Sturzerkennung & Notruf-Eskalationskette (Feature 2) ---
     # Basis-URL, unter der das Dashboard fuer Angehoerige erreichbar ist -
     # wird fuer die Bestaetigen-/Abbrechen-Links in den Telegram-Nachrichten

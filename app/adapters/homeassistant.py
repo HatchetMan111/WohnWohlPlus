@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 from datetime import datetime
+from typing import Optional
 
 import aiohttp
 
@@ -9,8 +10,12 @@ from app.adapters.base import DiscoveredEntity, EventCallback, SensorBackend, Se
 
 logger = logging.getLogger("wohnwohlplus.adapters.ha")
 
-# Domains, die fuer die Bewegungs-/Praesenz-Auswertung relevant sind.
-RELEVANT_DOMAINS = {"binary_sensor", "device_tracker", "sensor"}
+# Domains, die fuer die Bewegungs-/Praesenz-Auswertung relevant sind
+# (Default fuer den Sensor-Picker im Einstellungen-Formular).
+SENSOR_DOMAINS = {"binary_sensor", "device_tracker", "sensor"}
+# Domains fuer die AKTIONEN der Eskalationskette (Licht/Lock/Durchsage-
+# Ziel) - separater Picker im Eskalations-Konfig-Formular.
+ACTION_DOMAINS = {"light", "lock", "media_player"}
 
 
 class HomeAssistantBackend(SensorBackend):
@@ -29,13 +34,22 @@ class HomeAssistantBackend(SensorBackend):
 
     async def connect(self) -> None:
         self._session = aiohttp.ClientSession(headers=self._headers())
-        # Schneller Fail-Fast-Check, bevor der Listener-Loop gestartet wird.
-        async with self._session.get(f"{self.base_url}/api/") as resp:
-            if resp.status != 200:
-                text = await resp.text()
-                raise ConnectionError(
-                    f"Home Assistant API nicht erreichbar (HTTP {resp.status}): {text[:200]}"
-                )
+        try:
+            # Schneller Fail-Fast-Check, bevor der Listener-Loop gestartet wird.
+            async with self._session.get(f"{self.base_url}/api/") as resp:
+                if resp.status != 200:
+                    text = await resp.text()
+                    raise ConnectionError(
+                        f"Home Assistant API nicht erreichbar (HTTP {resp.status}): {text[:200]}"
+                    )
+        except Exception:
+            # Bei JEDEM Fehler hier (Timeout, DNS, HTTP-Status...) die schon
+            # erstellte Session wieder schliessen, sonst bleibt sie offen -
+            # der Aufrufer bekommt die Exception und ruft disconnect() bei
+            # einem gescheiterten connect() typischerweise nicht auf.
+            await self._session.close()
+            self._session = None
+            raise
         logger.info("Verbindung zu Home Assistant unter %s hergestellt", self.base_url)
 
     async def disconnect(self) -> None:
@@ -45,8 +59,9 @@ class HomeAssistantBackend(SensorBackend):
         if self._session is not None and not self._session.closed:
             await self._session.close()
 
-    async def discover_entities(self) -> list[DiscoveredEntity]:
+    async def discover_entities(self, domains: Optional[set[str]] = None) -> list[DiscoveredEntity]:
         assert self._session is not None, "connect() muss vor discover_entities() aufgerufen werden"
+        allowed = domains or SENSOR_DOMAINS
         async with self._session.get(f"{self.base_url}/api/states") as resp:
             resp.raise_for_status()
             states = await resp.json()
@@ -55,7 +70,7 @@ class HomeAssistantBackend(SensorBackend):
         for s in states:
             entity_id = s.get("entity_id", "")
             domain = entity_id.split(".", 1)[0] if "." in entity_id else ""
-            if domain not in RELEVANT_DOMAINS:
+            if domain not in allowed:
                 continue
             friendly = s.get("attributes", {}).get("friendly_name", entity_id)
             entities.append(DiscoveredEntity(external_id=entity_id, friendly_name=friendly, domain=domain))

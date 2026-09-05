@@ -169,8 +169,17 @@ class CareOsRuntime:
                 with get_session() as session:
                     person = session.get(Person, person.id)
                     await self.routine_engine.check_device_offline(session, person, now)
+                with get_session() as session:
+                    person = session.get(Person, person.id)
+                    await self.routine_engine.check_activity_trend(session, person, now)
             except Exception:  # noqa: BLE001
                 logger.exception("Routine-Check fuer Person %s fehlgeschlagen", person.id)
+
+        try:
+            with get_session() as session:
+                await self.routine_engine.maybe_send_weekly_report(session, now)
+        except Exception:  # noqa: BLE001
+            logger.exception("Wochenbericht-Check fehlgeschlagen")
 
     async def _run_escalation_checks(self) -> None:
         now = datetime.now()

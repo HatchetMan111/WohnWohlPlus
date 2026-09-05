@@ -52,6 +52,13 @@ class EscalationEvent(SQLModel, table=True):
     resolved_at: Optional[datetime] = Field(default=None)
     resolved_by: Optional[str] = Field(default=None)
 
+    # Manuell ausgeloester Test-Alarm (Einstellungen -> "Test-Alarm
+    # ausloesen") statt echter Sturzerkennung - Nachrichten werden
+    # deutlich als Test gekennzeichnet, und die finale Tuer-Entriegelung
+    # wird bei einem Test NIE wirklich ausgefuehrt (siehe
+    # escalation_engine.py::_exhaust_escalation).
+    is_test: bool = Field(default=False)
+
 
 class EscalationLogEntry(SQLModel, table=True):
     """Audit-Trail fuer eine Eskalation - jede Aktion (Licht an, Kontakt X

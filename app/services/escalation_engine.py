@@ -71,9 +71,10 @@ class EscalationEngine:
     # ---------- Ausloesen ----------
 
     async def handle_fall_event(
-        self, session: Session, person: Person, device: Device, now: datetime
+        self, session: Session, person: Person, device: Device, now: datetime,
+        is_test: bool = False,
     ) -> None:
-        if not person.escalation_enabled:
+        if not is_test and not person.escalation_enabled:
             logger.info(
                 "Sturz-Event von Geraet %s fuer %s erkannt, aber Eskalation ist deaktiviert - "
                 "sende normale Warnung statt Eskalationskette.", device.id, person.name,
@@ -104,12 +105,14 @@ class EscalationEngine:
         event = EscalationEvent(
             person_id=person.id, device_id=device.id,
             confirm_token=secrets.token_urlsafe(24),
+            is_test=is_test,
         )
         session.add(event)
         session.commit()
         session.refresh(event)
 
-        self._log(session, event, f"Sturz erkannt ({device.name}, {device.room}).")
+        prefix = "TEST-ALARM: " if is_test else ""
+        self._log(session, event, f"{prefix}Sturz erkannt ({device.name}, {device.room}).")
 
         await self._trigger_immediate_actions(session, event, person, device)
         await self._notify_next_contact(session, event, person)
@@ -173,12 +176,14 @@ class EscalationEngine:
 
         contact = contacts[event.current_contact_index]
         link = f"{self._base_url()}/emergency/{event.id}?token={event.confirm_token}"
-        message = (
-            f"NOTFALL: Moeglicher Sturz erkannt bei {person.name}.\n"
+        prefix = "🧪 TEST-ALARM (kein echter Notfall)\n" if event.is_test else "NOTFALL: "
+        body = (
+            f"Moeglicher Sturz erkannt bei {person.name}.\n"
             f"Bitte sofort pruefen und hier bestaetigen: {link}\n"
             f"Ohne Bestaetigung wird nach {person.fall_stage_timeout_minutes} Minuten "
             "der naechste Kontakt informiert."
         )
+        message = prefix + body
         try:
             await self.notifier.send_to(contact.telegram_chat_id, message)
             self._log(session, event, f"Kontakt benachrichtigt: {contact.name}")
@@ -216,10 +221,24 @@ class EscalationEngine:
     ) -> None:
         """Alle Kontakte ohne Bestaetigung durchlaufen. Entriegelt die Tuer
         NUR, wenn explizit ein Lock konfiguriert ist (sicherer Default:
-        ohne Konfiguration passiert nichts Physisches von selbst)."""
+        ohne Konfiguration passiert nichts Physisches von selbst) UND es
+        sich NICHT um einen Test-Alarm handelt - ein Test darf niemals
+        eine echte physische Aktion wie eine Tuer-Entriegelung ausloesen,
+        selbst wenn ein Lock konfiguriert ist."""
         device = session.get(Device, event.device_id)
 
-        if person.fall_lock_entity and device is not None:
+        if event.is_test:
+            if person.fall_lock_entity:
+                self._log(
+                    session, event,
+                    "TEST-ALARM abgeschlossen - Kontaktliste erschoepft. In einem echten Notfall "
+                    f"waere jetzt die Tuer entriegelt worden ({person.fall_lock_entity}). "
+                    "Bei einem Test wird NIE wirklich entriegelt.",
+                )
+            else:
+                self._log(session, event, "TEST-ALARM abgeschlossen - Kontaktliste erschoepft.")
+            event.status = EscalationStatus.EXHAUSTED
+        elif person.fall_lock_entity and device is not None:
             backend = self._build_backend_for(device.backend)
             if backend is not None:
                 try:
@@ -250,11 +269,14 @@ class EscalationEngine:
         session.add(event)
         session.commit()
 
-        final_message = (
-            f"WICHTIG: Bei {person.name} wurde ein Sturz erkannt, KEIN Kontakt hat bestaetigt."
-        )
-        if event.status == EscalationStatus.LOCK_OPENED:
-            final_message += f" Die Tuer ({person.fall_lock_entity}) wurde fuer den Rettungsdienst entriegelt."
+        if event.is_test:
+            final_message = f"🧪 TEST-ALARM abgeschlossen fuer {person.name} - kein Kontakt hat bestaetigt."
+        else:
+            final_message = (
+                f"WICHTIG: Bei {person.name} wurde ein Sturz erkannt, KEIN Kontakt hat bestaetigt."
+            )
+            if event.status == EscalationStatus.LOCK_OPENED:
+                final_message += f" Die Tuer ({person.fall_lock_entity}) wurde fuer den Rettungsdienst entriegelt."
         await self._broadcast_to_all_contacts(session, person, final_message)
 
     # ---------- Bestaetigen / Abbrechen (oeffentliche Links) ----------
@@ -278,8 +300,9 @@ class EscalationEngine:
         person = session.get(Person, event.person_id)
         self._log(session, event, f"Bestaetigt von {event.resolved_by}.")
         if person is not None:
+            prefix = "🧪 TEST-ALARM bestaetigt: " if event.is_test else "Entwarnung: "
             await self._broadcast_to_all_contacts(
-                session, person, f"Entwarnung: {event.resolved_by} kuemmert sich um {person.name}."
+                session, person, f"{prefix}{event.resolved_by} kuemmert sich um {person.name}."
             )
         return True, "Bestaetigt - danke."
 
@@ -300,9 +323,11 @@ class EscalationEngine:
         person = session.get(Person, event.person_id)
         self._log(session, event, "Als Fehlalarm abgebrochen.")
         if person is not None:
-            await self._broadcast_to_all_contacts(
-                session, person, f"Fehlalarm bei {person.name} - kein Grund zur Sorge."
-            )
+            if event.is_test:
+                msg = f"🧪 TEST-ALARM für {person.name} abgebrochen."
+            else:
+                msg = f"Fehlalarm bei {person.name} - kein Grund zur Sorge."
+            await self._broadcast_to_all_contacts(session, person, msg)
         return True, "Als Fehlalarm abgebrochen."
 
     async def _broadcast_to_all_contacts(

@@ -57,8 +57,13 @@ class SensorBackend(ABC):
         jedes eingehende, relevante Sensor-Event auf."""
 
     @abstractmethod
-    async def discover_entities(self) -> list[DiscoveredEntity]:
-        """Liste verfuegbarer Sensoren fuer die Einrichtungs-UI."""
+    async def discover_entities(self, domains: Optional[set[str]] = None) -> list[DiscoveredEntity]:
+        """Liste verfuegbarer Sensoren/Geraete fuer die Einrichtungs-UI.
+        domains schraenkt bei HA optional auf bestimmte Domains ein (z.B.
+        {'light'} fuer den Eskalations-Konfig-Picker statt der
+        sensor-typischen Domains) - MQTT-Backends ignorieren den
+        Parameter, da Zigbee2MQTT-Topics nicht nach HA-Domain
+        kategorisiert sind."""
 
     async def call_service(self, domain: str, service: str, entity_id: str, **kwargs) -> None:
         """Aktive Aktion ausloesen (Licht an, Tuer entriegeln, Durchsage

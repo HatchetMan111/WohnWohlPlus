@@ -110,16 +110,25 @@ MQTT-Entity in Home Assistant/Zigbee2MQTT eingebunden.
    [@userinfobot](https://t.me/userinfobot).
 3. **Eskalation konfigurieren:** Unter Einstellungen → "Sturzerkennung &
    Notruf-Eskalation" → Person aufklappen → Häkchen "aktivieren" setzen.
-   Optional: Lichter (HA-entity_ids), Durchsage-Service, und **nur falls
+   Optional: Lichter, Durchsage-Service/-Zielgerät und **nur falls
    gewünscht** ein Smart-Lock-Entity für die automatische Notfall-
-   Entriegelung. **Ohne Lock-Eintrag passiert am Ende der Kette physisch
-   nichts von selbst** – das ist Absicht.
+   Entriegelung – für alle drei gibt's "Laden"-Buttons, die (wie beim
+   Sensor-Formular) die passenden HA-Entities live zum Auswählen anbieten.
+   **Ohne Lock-Eintrag passiert am Ende der Kette physisch nichts von
+   selbst** – das ist Absicht.
 4. **WWP_PUBLIC_URL setzen:** In `/opt/wohnwohlplus/.env` die unter
    Angehörigen erreichbare Adresse eintragen, z.B.
    `WWP_PUBLIC_URL=http://192.168.1.50:8099` – wird für die
    Bestätigen-/Abbrechen-Links in den Telegram-Nachrichten gebraucht.
    Ohne diesen Wert versucht die App, die Container-IP selbst zu
    ermitteln (funktioniert meist, ist aber weniger zuverlässig).
+5. **Test-Alarm auslösen:** Im selben Panel gibt's pro Person einen
+   🧪-Button, der die komplette Kette einmal wirklich durchspielt (Licht,
+   Durchsage, Telegram an den ersten Kontakt) – **ohne dass am Ende
+   jemals wirklich die Tür entriegelt wird**, selbst wenn ein Lock
+   konfiguriert ist. Funktioniert auch, bevor die Eskalation dauerhaft
+   aktiviert ist – ideal, um das Setup zu verifizieren, bevor man sich im
+   Ernstfall darauf verlässt.
 
 **Ablauf im Ernstfall:** Sturz erkannt → Lichter an + Durchsage (falls
 konfiguriert) → erster Kontakt bekommt eine Telegram-Nachricht mit Link
@@ -145,6 +154,21 @@ ausgefallen ist:
   kein Event mehr an, wird die Familie separat gewarnt (Verbindung zu
   HA/MQTT selbst könnte unterbrochen sein) – inklusive Entwarnung, sobald
   wieder Daten ankommen.
+
+## Trend-Erkennung & Wochenbericht
+
+- **Trend-Erkennung:** Vergleicht den Aktivitäts-Schnitt der letzten
+  `WWP_TREND_RECENT_DAYS` Tage (Default 7) mit den `WWP_TREND_BASELINE_DAYS`
+  Tagen davor (Default 21). Fällt die Aktivität um mehr als
+  `WWP_TREND_DECLINE_FACTOR` (Default 50%), kommt ein Hinweis – getrennt
+  von der akuten "heute nichts erkannt"-Prüfung, weil ein schleichender
+  Rückgang über Wochen (z.B. beginnende Gebrechlichkeit) an einem
+  einzelnen Tag noch unauffällig aussehen kann. Höchstens 1x pro Woche.
+- **Wöchentlicher Ruhebericht:** Einmal pro Woche kommt automatisch eine
+  Zusammenfassung per Telegram – "alles wie erwartet" oder eine kurze
+  Übersicht der Hinweise der Woche. Baut auf Dauer mehr Vertrauen auf als
+  reine Alarm-Stille, die sich sonst wie "läuft die App überhaupt noch?"
+  anfühlen kann.
 
 ## Update
 
@@ -186,21 +210,30 @@ pct exec <ctid> -- bash -x /tmp/wohnwohlplus-install.sh
 
 **In dieser Entwicklungsumgebung verifiziert** (kein echter Proxmox-Host
 verfügbar):
-- `python -m pytest app/tests/` → 35/35 Tests grün (Baseline-Lernen,
-  Morgen-Alert inkl. Dedupe, Nacht-Bad-Frequenz-Warnung, Geräte-Offline-
-  Erkennung, Backend-Watchdog, Passwort-Hashing, MQTT-Payload-Parsing,
-  komplette Eskalations-State-Machine)
+- `python -m pytest app/tests/` → 44/44 Tests grün (Baseline-Lernen,
+  Morgen-Alert inkl. Dedupe, Nacht-Bad-Frequenz-Warnung, Trend-Erkennung,
+  Wochenbericht, Geräte-Offline-Erkennung, Backend-Watchdog, Passwort-
+  Hashing, MQTT-Payload-Parsing, komplette Eskalations-State-Machine
+  inkl. Test-Alarm-Modus)
 - App-Start ohne konfigurierte Sensoren, `/healthz`, `/`, `/settings`,
   `/person/{id}`, `/emergency/{id}` → alle HTTP 200
-- Web-Formulare (Person/Sensor/Kontakt anlegen, Passwort ändern) end-to-end
-  gegen laufenden Server getestet
-- Live-Sensor-Discovery gegen einen minimalen Fake-HA-Server getestet
-  (echte HTTP-Anfrage, korrekte Domain-Filterung)
+- Web-Formulare (Person/Sensor/Kontakt anlegen, Passwort ändern,
+  Test-Alarm auslösen) end-to-end gegen laufenden Server getestet
+- Live-Sensor-/Aktions-Discovery gegen einen minimalen Fake-HA-Server
+  getestet (echte HTTP-Anfrage, korrekte Domain-Filterung für Sensoren
+  UND für Licht/Lock/Media-Player getrennt)
 - **Komplette Sturz-Eskalationskette gegen einen Fake-HA-Server
   durchgespielt:** Sturz-Event → Licht-Service-Call kam tatsächlich an
   (`POST /api/services/light/turn_on`) → Kontaktliste erschöpft →
   Tür-Entriegelung kam tatsächlich an (`POST /api/services/lock/unlock`)
   → öffentliche Bestätigungsseite ohne Login erreichbar und funktional
+- **Test-Alarm-Modus verifiziert:** kompletter Ablauf inkl. Kontakt-
+  Benachrichtigung läuft, aber selbst bei konfiguriertem Lock UND
+  erschöpfter Kontaktliste erfolgt nachweislich KEINE echte
+  Tür-Entriegelung (dedizierter Test dafür)
+- **Schema-Migrationen (Alembic):** frische DB von Grund auf über
+  `alembic upgrade head` aufgebaut, zweiter Start auf bereits migrierter
+  DB idempotent ohne Fehler
 - `bash -n` + `shellcheck -S warning` auf beiden Install-Skripten → sauber
 - `systemd-analyze verify` auf der Unit-Datei → keine Syntaxfehler
 
@@ -220,11 +253,12 @@ sleep 20
 pct exec <ctid> -- systemctl is-active wohnwohlplus     # erwartet: "active"
 curl -sf http://<Container-IP>:8099/healthz         # erwartet: {"status":"ok","app":"wohnwohlplus"}
 
-# 4) Feature 2: Sturzerkennung testen (nachdem Sensor/Kontakt/Eskalation
-#    eingerichtet sind) - Sensor am echten Sturzsensor manuell auslösen
-#    oder im HA-Entwicklertools-Tab den State manuell auf "on" setzen und
-#    prüfen: Licht geht an, Telegram-Nachricht mit Link kommt an, Link
-#    funktioniert ohne Login.
+# 4) Feature 2: Test-Alarm nutzen (nachdem Sensor/Kontakt eingerichtet
+#    sind, auch OHNE Eskalation dauerhaft zu aktivieren) - Button unter
+#    Einstellungen -> Sturzerkennung & Notruf-Eskalation -> Person
+#    aufklappen -> "Test-Alarm auslösen". Prüfen: Licht geht an,
+#    Telegram-Nachricht (als TEST gekennzeichnet) mit Link kommt an,
+#    Link funktioniert ohne Login.
 ```
 
 ## Projektstruktur
@@ -234,6 +268,8 @@ wohnwohlplus/
 ├── ct/wohnwohlplus.sh                 # Host-Script: LXC erstellen + Install anstoßen
 ├── install/wohnwohlplus-install.sh    # Läuft im Container: Deps, App, systemd
 ├── systemd/wohnwohlplus.service
+├── alembic.ini
+├── migrations/                    # Alembic-Schema-Migrationen
 ├── app/
 │   ├── main.py                   # FastAPI-Entrypoint
 │   ├── core/                     # Config, DB, Scheduler, Auth-Middleware, Security

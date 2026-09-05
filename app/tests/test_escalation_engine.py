@@ -247,3 +247,60 @@ def test_audit_log_entries_created(session, engine, notifier):
     assert len(log_entries) >= 2  # mind. "Sturz erkannt" + "Kontakt benachrichtigt"
     assert any("Sturz erkannt" in e.message for e in log_entries)
     assert any("Anna" in e.message for e in log_entries)
+
+
+def test_test_alarm_marks_event_as_test_and_prefixes_message(session, engine, notifier):
+    person = make_person(session)
+    device = make_fall_device(session, person.id)
+    make_contact(session, person.id, "Anna", priority=0)
+
+    asyncio.run(engine.handle_fall_event(session, person, device, datetime.now(), is_test=True))
+
+    event = session.exec(select(EscalationEvent)).first()
+    assert event.is_test is True
+    assert notifier.targeted[0][1].startswith("🧪 TEST-ALARM")
+
+
+def test_test_alarm_works_even_when_escalation_disabled(session, engine, notifier):
+    """Ein Test-Alarm soll das Setup pruefbar machen, auch BEVOR die
+    Eskalation dauerhaft aktiviert wird."""
+    person = make_person(session, escalation_enabled=False)
+    device = make_fall_device(session, person.id)
+    make_contact(session, person.id, "Anna", priority=0)
+
+    asyncio.run(engine.handle_fall_event(session, person, device, datetime.now(), is_test=True))
+
+    events = session.exec(select(EscalationEvent)).all()
+    assert len(events) == 1
+    assert events[0].is_test is True
+    assert len(notifier.targeted) == 1  # Kontakt wurde wirklich benachrichtigt
+
+
+def test_test_alarm_never_actually_unlocks_door(session, notifier):
+    """Kritischste Regel des Testmodus: selbst wenn ein Lock konfiguriert
+    UND die Kontaktliste erschoepft ist, darf NIEMALS wirklich entriegelt
+    werden - das wird ueber ein RuntimeError im (nie aufgerufenen)
+    call_service simuliert, um sicherzustellen, dass der Codepfad fuers
+    echte Backend gar nicht erst betreten wird."""
+    settings = Settings(public_base_url="http://test.local:8099", ha_base_url="http://fake", ha_token="fake")
+    engine = EscalationEngine(settings, notifier)
+
+    person = make_person(session, fall_lock_entity="lock.haustuer")
+    device = make_fall_device(session, person.id)
+    make_contact(session, person.id, "Anna", priority=0)
+
+    asyncio.run(engine.handle_fall_event(session, person, device, datetime.now(), is_test=True))
+    event = session.exec(select(EscalationEvent)).first()
+    event.next_check_at = datetime.now() - timedelta(minutes=1)
+    session.add(event)
+    session.commit()
+
+    asyncio.run(engine.check_pending_escalations(session, datetime.now()))
+
+    event_after = session.get(EscalationEvent, event.id)
+    # NIEMALS lock_opened bei einem Test, unabhaengig von der Konfiguration:
+    assert event_after.status == EscalationStatus.EXHAUSTED
+    assert event_after.status != EscalationStatus.LOCK_OPENED
+    assert any("NIE wirklich entriegelt" in e.message for e in session.exec(
+        select(EscalationLogEntry).where(EscalationLogEntry.event_id == event.id)
+    ).all())

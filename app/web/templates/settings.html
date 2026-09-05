@@ -141,6 +141,67 @@
 })();
 </script>
 
+<script>
+// Generischer Picker fuer die Eskalations-Aktionsfelder (Licht/Lock/
+// Durchsage-Ziel). Fragt bewusst nur das HA-Backend ab: call_service()
+// ist primaer auf Home-Assistant-Domains (light.turn_on, lock.unlock,
+// tts.*) ausgelegt - bei MQTT ist die Aktionsseite best-effort/manuell
+// (siehe README), daher hier kein MQTT-Picker fuer diese drei Felder.
+(function () {
+  document.querySelectorAll('.entity-picker-btn').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      const domains = btn.dataset.domains;
+      const targetId = btn.dataset.target;
+      const select = document.querySelector('.entity-picker-select[data-target="' + targetId + '"]');
+      const targetInput = document.getElementById(targetId);
+      const mode = btn.dataset.mode;
+
+      btn.disabled = true;
+      const originalText = btn.textContent;
+      btn.textContent = 'Lade…';
+
+      try {
+        const resp = await fetch('/settings/discover-entities?backend=home_assistant&domains=' + encodeURIComponent(domains));
+        const data = await resp.json();
+        if (!resp.ok) {
+          alert(data.error || 'Fehler beim Laden.');
+          return;
+        }
+        if (!data.entities.length) {
+          alert('Keine passenden Entities gefunden.');
+          return;
+        }
+        select.innerHTML = '<option value="">– auswählen –</option>';
+        data.entities
+          .sort((a, b) => a.friendly_name.localeCompare(b.friendly_name))
+          .forEach(function (e) {
+            const opt = document.createElement('option');
+            opt.value = e.external_id;
+            opt.textContent = e.friendly_name + '  (' + e.external_id + ')';
+            select.appendChild(opt);
+          });
+        select.style.display = 'block';
+        select.onchange = function () {
+          if (!select.value) return;
+          if (mode === 'append') {
+            const existing = targetInput.value.split(',').map(s => s.trim()).filter(Boolean);
+            if (!existing.includes(select.value)) existing.push(select.value);
+            targetInput.value = existing.join(', ');
+          } else {
+            targetInput.value = select.value;
+          }
+        };
+      } catch (err) {
+        alert('Verbindung fehlgeschlagen.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = originalText;
+      }
+    });
+  });
+})();
+</script>
+
 <div class="form-panel" id="eskalation">
   <h3>Sturzerkennung &amp; Notruf-Eskalation</h3>
   <p class="meta">
@@ -149,6 +210,13 @@
     wenn hier explizit ein Lock-Sensor eingetragen wird – ohne Eintrag
     passiert am Ende der Kette physisch nichts von selbst.
   </p>
+
+  {% if test_alarm_sent %}
+    <p style="color:var(--color-ok);">🧪 Test-Alarm ausgelöst – Licht/Durchsage liefen, erster Kontakt wurde per Telegram benachrichtigt. Die Tür wird bei einem Test nie wirklich entriegelt.</p>
+  {% endif %}
+  {% if test_alarm_error %}
+    <p style="color:var(--color-critical);">{{ test_alarm_error }}</p>
+  {% endif %}
 
   {% for p in people %}
     <details style="margin-top:14px; border-top:1px solid var(--color-border); padding-top:14px;">
@@ -166,6 +234,10 @@
         <label for="fall_light_entities_{{ p.id }}">Lichter beim Sturz einschalten (HA-entity_ids, kommagetrennt)</label>
         <input type="text" id="fall_light_entities_{{ p.id }}" name="fall_light_entities"
                value="{{ p.fall_light_entities }}" placeholder="light.flur, light.wohnzimmer">
+        <div style="margin-top:6px;">
+          <button type="button" class="entity-picker-btn" data-domains="light" data-target="fall_light_entities_{{ p.id }}" data-mode="append">Lichter laden</button>
+          <select class="entity-picker-select" data-target="fall_light_entities_{{ p.id }}" data-mode="append" style="display:none; margin-top:6px;"><option value="">– auswählen –</option></select>
+        </div>
 
         <label for="fall_announcement_service_{{ p.id }}">Durchsage-Service (optional, z.B. tts.cloud_say)</label>
         <input type="text" id="fall_announcement_service_{{ p.id }}" name="fall_announcement_service"
@@ -173,6 +245,10 @@
         <label for="fall_announcement_target_{{ p.id }}">Durchsage-Zielgerät (z.B. media_player.flur)</label>
         <input type="text" id="fall_announcement_target_{{ p.id }}" name="fall_announcement_target"
                value="{{ p.fall_announcement_target }}" placeholder="media_player.flur">
+        <div style="margin-top:6px;">
+          <button type="button" class="entity-picker-btn" data-domains="media_player" data-target="fall_announcement_target_{{ p.id }}" data-mode="replace">Zielgeräte laden</button>
+          <select class="entity-picker-select" data-target="fall_announcement_target_{{ p.id }}" data-mode="replace" style="display:none; margin-top:6px;"><option value="">– auswählen –</option></select>
+        </div>
         <label for="fall_announcement_message_{{ p.id }}">Durchsage-Text</label>
         <input type="text" id="fall_announcement_message_{{ p.id }}" name="fall_announcement_message"
                value="{{ p.fall_announcement_message }}">
@@ -180,12 +256,20 @@
         <label for="fall_lock_entity_{{ p.id }}">Smart Lock für Notfall-Entriegelung (leer = nie automatisch entriegeln)</label>
         <input type="text" id="fall_lock_entity_{{ p.id }}" name="fall_lock_entity"
                value="{{ p.fall_lock_entity }}" placeholder="lock.haustuer">
+        <div style="margin-top:6px;">
+          <button type="button" class="entity-picker-btn" data-domains="lock" data-target="fall_lock_entity_{{ p.id }}" data-mode="replace">Locks laden</button>
+          <select class="entity-picker-select" data-target="fall_lock_entity_{{ p.id }}" data-mode="replace" style="display:none; margin-top:6px;"><option value="">– auswählen –</option></select>
+        </div>
 
         <label for="fall_stage_timeout_minutes_{{ p.id }}">Minuten bis zur Eskalation zum nächsten Kontakt</label>
         <input type="number" id="fall_stage_timeout_minutes_{{ p.id }}" name="fall_stage_timeout_minutes"
                value="{{ p.fall_stage_timeout_minutes }}" min="1" style="width:100px;">
 
         <button type="submit">Speichern</button>
+      </form>
+      <form method="post" action="/settings/person/{{ p.id }}/test-alarm" style="margin-top:8px;"
+            onsubmit="return confirm('Test-Alarm für {{ p.name }} auslösen? Licht/Durchsage laufen echt, Kontakte bekommen eine als Test gekennzeichnete Telegram-Nachricht. Die Tür wird NIE wirklich entriegelt.');">
+        <button type="submit" style="background:var(--color-warning);">🧪 Test-Alarm auslösen</button>
       </form>
     </details>
   {% endfor %}

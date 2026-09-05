@@ -5,7 +5,7 @@ import pytest
 from sqlmodel import SQLModel, Session, create_engine, select
 
 from app.core.config import Settings
-from app.models import Alert, AlertType, BackendType, Device, DeviceKind, Person
+from app.models import Alert, AlertSeverity, AlertType, BackendType, Device, DeviceKind, Person
 from app.services.notifier import NullNotifier
 from app.services.routine_engine import RoutineEngine
 
@@ -26,7 +26,9 @@ def engine_and_notifier():
 
 
 def make_person(session, **overrides) -> Person:
-    p = Person(name="Test Person", expected_wake_time=time(7, 0), **overrides)
+    defaults = dict(name="Test Person", expected_wake_time=time(7, 0))
+    defaults.update(overrides)
+    p = Person(**defaults)
     session.add(p)
     session.commit()
     session.refresh(p)
@@ -238,3 +240,159 @@ def test_device_offline_dedupe_per_device_not_per_person(session, engine_and_not
     alerts = session.exec(select(Alert).where(Alert.type == AlertType.DEVICE_OFFLINE)).all()
     assert len(alerts) == 2
     assert {a.device_id for a in alerts} == {device_a.id, device_b.id}
+
+
+def test_activity_trend_detects_decline(session, engine_and_notifier):
+    engine, _ = engine_and_notifier
+    person = make_person(session)
+    device = make_device(session, person.id)
+
+    now = datetime(2026, 8, 27, 8, 0)  # Referenzpunkt
+
+    # Baseline (Tage 8-28 vor jetzt): konstant 4 aktive Readings/Tag
+    for i in range(8, 29):
+        day = now - timedelta(days=i)
+        for h in range(4):
+            engine.record_event(session, device, "on", day.replace(hour=9 + h))
+
+    # Letzte 7 Tage: nur noch 1 Reading/Tag - deutlicher Rueckgang
+    for i in range(1, 8):
+        day = now - timedelta(days=i)
+        engine.record_event(session, device, "on", day.replace(hour=9))
+
+    asyncio.run(engine.check_activity_trend(session, person, now))
+
+    from app.models import Alert, AlertType
+    alerts = session.exec(select(Alert).where(Alert.type == AlertType.GENERAL_INACTIVITY)).all()
+    assert len(alerts) == 1
+    assert "deutlich verringert" in alerts[0].message
+    assert "keine Diagnose" in alerts[0].message
+
+
+def test_activity_trend_no_alert_for_normal_fluctuation(session, engine_and_notifier):
+    engine, _ = engine_and_notifier
+    person = make_person(session)
+    device = make_device(session, person.id)
+
+    now = datetime(2026, 8, 27, 8, 0)
+
+    # Baseline: 4/Tag
+    for i in range(8, 29):
+        day = now - timedelta(days=i)
+        for h in range(4):
+            engine.record_event(session, device, "on", day.replace(hour=9 + h))
+
+    # Letzte 7 Tage: 3/Tag (leichter, normaler Rueckgang - unter der 50%-Schwelle)
+    for i in range(1, 8):
+        day = now - timedelta(days=i)
+        for h in range(3):
+            engine.record_event(session, device, "on", day.replace(hour=9 + h))
+
+    asyncio.run(engine.check_activity_trend(session, person, now))
+
+    from app.models import Alert, AlertType
+    alerts = session.exec(select(Alert).where(Alert.type == AlertType.GENERAL_INACTIVITY)).all()
+    assert len(alerts) == 0
+
+
+def test_activity_trend_no_alert_with_insufficient_baseline_data(session, engine_and_notifier):
+    engine, _ = engine_and_notifier
+    person = make_person(session)
+    device = make_device(session, person.id)
+
+    now = datetime(2026, 8, 27, 8, 0)
+    # Kaum Baseline-Daten (unter trend_min_baseline_avg) - keine sinnvolle Aussage moeglich
+    asyncio.run(engine.check_activity_trend(session, person, now))
+
+    from app.models import Alert, AlertType
+    alerts = session.exec(select(Alert).where(Alert.type == AlertType.GENERAL_INACTIVITY)).all()
+    assert len(alerts) == 0
+
+
+def test_activity_trend_dedupe_within_seven_days(session, engine_and_notifier):
+    engine, _ = engine_and_notifier
+    person = make_person(session)
+    device = make_device(session, person.id)
+
+    now = datetime(2026, 8, 27, 8, 0)
+    for i in range(8, 29):
+        day = now - timedelta(days=i)
+        for h in range(4):
+            engine.record_event(session, device, "on", day.replace(hour=9 + h))
+    for i in range(1, 8):
+        day = now - timedelta(days=i)
+        engine.record_event(session, device, "on", day.replace(hour=9))
+
+    asyncio.run(engine.check_activity_trend(session, person, now))
+    later_same_week = now + timedelta(days=2)
+    asyncio.run(engine.check_activity_trend(session, person, later_same_week))
+
+    from app.models import Alert, AlertType
+    alerts = session.exec(select(Alert).where(Alert.type == AlertType.GENERAL_INACTIVITY)).all()
+    assert len(alerts) == 1  # kein zweiter Alert innerhalb von 7 Tagen
+
+
+def test_weekly_report_content_and_dedupe(session):
+    from app.services.notifier import Notifier as NotifierBase
+
+    class RecordingNotifier(NotifierBase):
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, message):
+            self.sent.append(message)
+
+    notifier = RecordingNotifier()
+    settings = Settings()
+    engine = RoutineEngine(settings, notifier)
+
+    person = make_person(session, name="Oma Erna")
+    now = datetime(2026, 8, 27, 9, 0)
+
+    asyncio.run(engine.maybe_send_weekly_report(session, now))
+    assert len(notifier.sent) == 1
+    assert "Oma Erna" in notifier.sent[0]
+    assert "Alles wie erwartet" in notifier.sent[0]
+    assert "keine medizinische" in notifier.sent[0]
+
+    # Zweiter Aufruf kurz danach -> kein erneuter Versand (< 7 Tage)
+    asyncio.run(engine.maybe_send_weekly_report(session, now + timedelta(days=2)))
+    assert len(notifier.sent) == 1
+
+    # Nach 7+ Tagen -> erneuter Versand
+    asyncio.run(engine.maybe_send_weekly_report(session, now + timedelta(days=8)))
+    assert len(notifier.sent) == 2
+
+
+def test_weekly_report_summarizes_alerts_not_just_silence(session):
+    from app.services.notifier import Notifier as NotifierBase
+
+    class RecordingNotifier(NotifierBase):
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, message):
+            self.sent.append(message)
+
+    notifier = RecordingNotifier()
+    settings = Settings()
+    engine = RoutineEngine(settings, notifier)
+
+    person = make_person(session, name="Opa Karl")
+    device = make_device(session, person.id)
+    now = datetime(2026, 8, 27, 9, 0)
+
+    # Zwei Alerts in der letzten Woche erzeugen
+    asyncio.run(engine._raise_alert(session, person, AlertType.NO_MORNING_ACTIVITY, AlertSeverity.WARNING, "Testalert 1"))
+    asyncio.run(engine._raise_alert(session, person, AlertType.NO_MORNING_ACTIVITY, AlertSeverity.WARNING, "Testalert 2"))
+
+    asyncio.run(engine.maybe_send_weekly_report(session, now))
+
+    # Die beiden Einzelalarme wurden separat verschickt (2), der
+    # Wochenbericht kommt als dritte, zusaetzliche Nachricht dazu.
+    assert len(notifier.sent) == 3
+    report = notifier.sent[-1]
+    assert "Opa Karl" in report
+    assert "2 Hinweis(e)" in report
+    assert "no_morning_activity" in report
+    assert "Alles wie erwartet" not in report
