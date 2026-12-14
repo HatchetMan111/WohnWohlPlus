@@ -102,9 +102,18 @@ is_int_in_range "${CT_SWAP}" 0 1048576 || die_config "CT_SWAP='${CT_SWAP}' (erwa
 is_int_in_range "${CT_DISK_GB}" 2 10000 || die_config "CT_DISK_GB='${CT_DISK_GB}' (erwartet: 2..10000)"
 is_int_in_range "${WEB_PORT}" 1 65535 || die_config "WWP_WEB_PORT='${WEB_PORT}' (erwartet: 1..65535)"
 [[ "${CONTAINER_TZ}" =~ ^[A-Za-z0-9_+\-/]+$ && "${CONTAINER_TZ}" != *".."* ]] || die_config "CONTAINER_TZ='${CONTAINER_TZ}' (erwartet z. B. Europe/Berlin oder UTC)"
-if ! pvesm status "${CT_STORAGE}" >/dev/null 2>&1; then
-  die_config "CT_STORAGE='${CT_STORAGE}' nicht gefunden/inaktiv ('pvesm status' pruefen)"
-fi
+storage_is_active() {
+  # $1 = Storage-ID, $2 = optionaler Content-Typ (z. B. vztmpl).
+  # ACHTUNG: 'pvesm status' nimmt KEIN Positionsargument - der Storage
+  # wird per --storage gefiltert (s. PVE Admin Guide, pvesm status).
+  if [[ -n "${2:-}" ]]; then
+    pvesm status --storage "$1" --content "$2" 2>/dev/null | awk -v s="$1" 'NR > 1 && $1 == s && $3 == "active" {found = 1} END {exit !found}'
+  else
+    pvesm status --storage "$1" 2>/dev/null | awk -v s="$1" 'NR > 1 && $1 == s && $3 == "active" {found = 1} END {exit !found}'
+  fi
+}
+storage_is_active "${CT_STORAGE}" || die_config "CT_STORAGE='${CT_STORAGE}' nicht gefunden oder inaktiv ('pvesm status --storage ${CT_STORAGE}' pruefen)"
+storage_is_active "${CT_TEMPLATE_STORAGE}" vztmpl || die_config "CT_TEMPLATE_STORAGE='${CT_TEMPLATE_STORAGE}' nicht gefunden, inaktiv oder ohne 'vztmpl'-Content ('pvesm status --storage ${CT_TEMPLATE_STORAGE}' pruefen)"
 ip link show "${CT_BRIDGE}" >/dev/null 2>&1 || die_config "CT_BRIDGE='${CT_BRIDGE}' nicht vorhanden ('ip link show type bridge' pruefen)"
 
 # ---------------------------------------------------------------------------
