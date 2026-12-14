@@ -39,14 +39,16 @@ Auf dem Proxmox-Host als root:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/wohnwohlplus.sh)"
 ```
 
-> **Vor dem ersten Einsatz:** In diesem Repo ist `HatchetMan111/WohnWohlPlus` ein
-> Platzhalter. Ersetze ihn in `ct/wohnwohlplus.sh` (Variable `APP_REPO` und
-> `INSTALL_SCRIPT_URL`) sowie in diesem README durch deinen tatsächlichen
-> GitHub-Benutzernamen/Repo-Namen, sobald du das Repo veröffentlicht hast.
+> Das Installations-Script wird per `curl | bash` von `main` geladen und als
+> root ausgeführt — nur auf vertrauten Systemen verwenden. Optional lässt sich
+> die Integrität per `INSTALL_SCRIPT_SHA256` (SHA-256 des Install-Scripts)
+> vor der Ausführung prüfen.
 
-Das erstellt einen Debian-12-LXC (Standard: 2 vCPU, 2 GB RAM, 8 GB Disk,
+Das erstellt einen Debian-LXC (automatisch `debian-13-standard` auf PVE 9 bzw.
+`debian-12-standard` auf PVE 8; Standard: 2 vCPU, 2 GB RAM, 8 GB Disk,
 `onboot: 1`), installiert WohnWohlPlus darin und richtet es als systemd-Service
-ein. Am Ende zeigt das Script die Web-UI-URL an.
+ein. Am Ende zeigt das Script die Web-UI-URL und ein generiertes
+Admin-Startpasswort an.
 
 ### Optionen (vor dem Aufruf als Umgebungsvariable setzen)
 
@@ -60,6 +62,8 @@ ein. Am Ende zeigt das Script die Web-UI-URL an.
 | `CT_BRIDGE`        | `vmbr0`        | Netzwerk-Bridge                     |
 | `CONTAINER_TZ`     | `Europe/Berlin`| Zeitzone (wichtig für die Aufsteh-/Nacht-Checks!) |
 | `WWP_WEB_PORT`  | `8099`         | Web-UI-Port                         |
+| `CT_TEMPLATE_NAME` | auto (13→12) | Template-Name, leer = automatisch PVE 9/8 |
+| `INSTALL_SCRIPT_SHA256` | leer | Optional: SHA-256-Prüfung des Install-Scripts |
 
 Beispiel mit mehr Ressourcen und eigener CTID:
 
@@ -69,11 +73,12 @@ CTID=150 CT_MEMORY=4096 bash -c "$(curl -fsSL https://raw.githubusercontent.com/
 
 ## Ersteinrichtung nach der Installation
 
-1. **Login:** Standard-Zugang ist das Passwort `admin`. Direkt nach dem
-   ersten Einloggen unter *Einstellungen → Login-Passwort* ändern – das
-   Dashboard zeigt so lange einen Hinweis-Banner an, bis das erledigt ist.
-   Die Änderung wirkt sofort (in der Datenbank gespeichert, kein
-   `systemctl restart` nötig).
+1. **Login:** Die Installation generiert ein Zufalls-Startpasswort für den
+   Benutzer `admin` und zeigt es am Ende der Ausgabe (und im Install-Log).
+   Direkt nach dem ersten Einloggen unter *Einstellungen → Login-Passwort*
+   ändern – das Dashboard zeigt so lange einen Hinweis-Banner an, bis das
+   erledigt ist. Die Änderung wirkt sofort (in der Datenbank gespeichert,
+   kein `systemctl restart` nötig).
 2. **Home Assistant verbinden:** In Home Assistant unter *Profil (unten
    links) → Sicherheit → Langlebige Zugangs-Token → Token erstellen* einen
    neuen Token generieren. Dann in `/opt/wohnwohlplus/.env` (im Container)
@@ -180,10 +185,13 @@ Container werden erkannt, nicht neu angelegt; im Container läuft dann
 CTID=<deine-ctid> bash -c "$(curl -fsSL https://raw.githubusercontent.com/HatchetMan111/WohnWohlPlus/main/ct/wohnwohlplus.sh)"
 ```
 
-Alternativ direkt im Container:
+Alternativ direkt im Container — nur bei git-geklonten Installationen
+(Tarball-Installationen haben kein `.git`). Das Host-Script oben ist der
+verlässliche Weg, weil es zusätzlich Abhängigkeiten und die systemd-Unit
+aktualisiert:
 
 ```bash
-pct exec <ctid> -- bash -c "cd /opt/wohnwohlplus && git pull && systemctl restart wohnwohlplus"
+pct exec <ctid> -- bash -c "cd /opt/wohnwohlplus && git pull && .venv/bin/pip install -r app/requirements.txt && cp systemd/wohnwohlplus.service /etc/systemd/system/ && systemctl daemon-reload && systemctl restart wohnwohlplus"
 ```
 
 ## Deinstallation

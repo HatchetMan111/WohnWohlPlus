@@ -6,7 +6,7 @@
 #
 # Idempotent: kann beliebig oft erneut ausgefuehrt werden (Update-Pfad).
 #
-set -euo pipefail
+set -Eeuo pipefail
 
 # ---------------------------------------------------------------------------
 # Konfiguration (per Umgebungsvariable ueberschreibbar)
@@ -26,6 +26,13 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 # Fehlerbehandlung: bei jedem Fehler die komplette Kette ausgeben, nicht nur
 # die letzte Zeile.
 # ---------------------------------------------------------------------------
+STAGE_DIR=""
+cleanup_tmp() {
+  rm -f /tmp/wohnwohlplus-src.tar.gz
+  if [[ -n "${STAGE_DIR}" && -d "${STAGE_DIR}" ]]; then
+    rm -rf -- "${STAGE_DIR}"
+  fi
+}
 on_error() {
   local exit_code=$?
   local line_no=${BASH_LINENO[0]:-unknown}
@@ -45,19 +52,42 @@ on_error() {
   echo "  Vollstaendiges Log: ${LOG_FILE}"
   echo "  Fuer eine detaillierte Nachvollziehung erneut ausfuehren mit:"
   echo "    bash -x $0"
+  echo "  ACHTUNG: bash -x gibt auch Secrets aus der .env-Erzeugung aus -"
+  echo "  das Log vor der Weitergabe geschwaerzt ansehen!"
   echo "############################################################"
   exit "${exit_code}"
 }
 trap on_error ERR
+trap cleanup_tmp EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 msg_info()  { echo -e "\e[36m[INFO]\e[0m $*"; }
 msg_ok()    { echo -e "\e[32m[ OK ]\e[0m $*"; }
+msg_warn()  { echo -e "\e[33m[WARN]\e[0m $*"; }
 msg_error() { echo -e "\e[31m[FAIL]\e[0m $*"; }
 
 if [[ $EUID -ne 0 ]]; then
   msg_error "Dieses Script muss als root laufen (im LXC-Container)."
   exit 1
 fi
+
+exec 9>/var/lock/wohnwohlplus-install.lock
+if ! flock -n 9; then
+  msg_error "Ein anderer WohnWohlPlus-Install laeuft bereits (Lock: /var/lock/wohnwohlplus-install.lock)."
+  exit 1
+fi
+
+die_config() { msg_error "Ungueltige Konfiguration: $1. Bitte Variable pruefen und erneut starten."; exit 1; }
+if ! [[ "${WEB_PORT}" =~ ^[0-9]+$ ]] || (( WEB_PORT < 1 || WEB_PORT > 65535 )); then
+  die_config "WWP_WEB_PORT='${WEB_PORT}' (erwartet: 1..65535)"
+fi
+[[ "${CONTAINER_TZ}" =~ ^[A-Za-z0-9_+\-/]+$ && "${CONTAINER_TZ}" != *".."* ]] || die_config "CONTAINER_TZ='${CONTAINER_TZ}' (erwartet z. B. Europe/Berlin oder UTC)"
+[[ "${APP_USER}" =~ ^[a-z_][a-z0-9_-]*$ ]] || die_config "APP_USER='${APP_USER}' (erwartet: Kleinbuchstaben/Ziffern/_/-)"
+[[ "${APP_DIR}" =~ ^/[A-Za-z0-9._/-]+$ && "${APP_DIR}" != "/" ]] || die_config "APP_DIR='${APP_DIR}' (erwartet: absoluter Pfad, z. B. /opt/wohnwohlplus)"
+case "${APP_DIR}" in
+  /|/etc|/usr|/var|/root|/bin|/sbin|/lib|/opt|/srv) die_config "APP_DIR='${APP_DIR}' ist ein Systemverzeichnis und wird nicht akzeptiert." ;;
+esac
 
 # ---------------------------------------------------------------------------
 # 1) Zeitzone setzen (wichtig: Baseline-/Alert-Logik rechnet in lokaler Zeit)
@@ -66,10 +96,10 @@ msg_info "Setze Zeitzone auf ${CONTAINER_TZ}"
 if [[ -f "/usr/share/zoneinfo/${CONTAINER_TZ}" ]]; then
   ln -sf "/usr/share/zoneinfo/${CONTAINER_TZ}" /etc/localtime
   echo "${CONTAINER_TZ}" > /etc/timezone
-  DEBIAN_FRONTEND=noninteractive dpkg-reconfigure -f noninteractive tzdata >/dev/null 2>&1 || true
+  DEBIAN_FRONTEND=noninteractive dpkg-reconfigure -f noninteractive tzdata >/dev/null 2>&1 || msg_warn "dpkg-reconfigure tzdata fehlgeschlagen - /etc/localtime wurde gesetzt, pruefen Sie ggf. manuell."
   msg_ok "Zeitzone gesetzt: $(cat /etc/timezone)"
 else
-  msg_error "Unbekannte Zeitzone '${CONTAINER_TZ}', ueberspringe (Default-Zeitzone des Images bleibt aktiv)"
+  msg_warn "Unbekannte Zeitzone '${CONTAINER_TZ}', ueberspringe (Default-Zeitzone des Images bleibt aktiv)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -77,13 +107,20 @@ fi
 # ---------------------------------------------------------------------------
 msg_info "Aktualisiere Paketquellen"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+if ! APT_OUTPUT=$(apt-get update -qq 2>&1); then
+  msg_error "apt-get update fehlgeschlagen:"
+  echo "${APT_OUTPUT}"
+  exit 1
+fi
 
 msg_info "Installiere Systemabhaengigkeiten"
-apt-get install -qq -y \
+if ! APT_OUTPUT=$(apt-get install -qq -y \
   python3 python3-venv python3-pip \
-  git curl ca-certificates sqlite3 tar \
-  >/dev/null
+  git curl ca-certificates sqlite3 tar 2>&1); then
+  msg_error "apt-get install fehlgeschlagen:"
+  echo "${APT_OUTPUT}"
+  exit 1
+fi
 msg_ok "Systempakete installiert"
 
 # ---------------------------------------------------------------------------
@@ -133,8 +170,7 @@ else
     OWNER_REPO="$(echo "${APP_REPO}" | sed -E 's#^https://github\.com/##; s#\.git$##')"
     TARBALL_URL="https://codeload.github.com/${OWNER_REPO}/tar.gz/refs/heads/${APP_REF}"
 
-    rm -rf "${APP_DIR:?}"/*
-    if ! curl -fsSL "${TARBALL_URL}" -o /tmp/wohnwohlplus-src.tar.gz; then
+    if ! curl -fsSL --proto '=https' --retry 3 "${TARBALL_URL}" -o /tmp/wohnwohlplus-src.tar.gz; then
       msg_error "Tarball-Download ebenfalls fehlgeschlagen: ${TARBALL_URL}"
       msg_error "Weder 'git clone' noch curl-Tarball-Download funktionieren."
       msg_error "Bitte im Container manuell pruefen:"
@@ -142,10 +178,17 @@ else
       msg_error "  getent hosts github.com codeload.github.com"
       exit 1
     fi
-    tar -xzf /tmp/wohnwohlplus-src.tar.gz -C "${APP_DIR}" --strip-components=1
+    STAGE_DIR="$(mktemp -d /tmp/wohnwohlplus-stage.XXXXXX)"
+    tar -xzf /tmp/wohnwohlplus-src.tar.gz -C "${STAGE_DIR}" --strip-components=1
     rm -f /tmp/wohnwohlplus-src.tar.gz
+    # Nur Code austauschen: data/ (DB!), .env und .venv bleiben erhalten -
+    # sonst wuerde ein Update per Tarball die Datenbank loeschen.
+    find "${APP_DIR}" -mindepth 1 -maxdepth 1 ! -name 'data' ! -name '.env' ! -name '.venv' -exec rm -rf -- {} +
+    cp -a "${STAGE_DIR}/." "${APP_DIR}/"
+    rm -rf -- "${STAGE_DIR}"
+    STAGE_DIR=""
     msg_ok "Code per Tarball geladen (kein Git-Protokoll noetig)"
-    msg_info "Hinweis: Ohne '.git'-Verzeichnis laedt ein spaeteres Update den Code komplett neu statt inkrementell per 'git pull' - bei diesem kleinen Projekt unproblematisch."
+    msg_info "Hinweis: Ohne '.git'-Verzeichnis laedt ein spaeteres Update den Code komplett neu statt inkrementell per 'git pull' - 'data/' und '.env' bleiben dabei erhalten."
   fi
 fi
 
@@ -154,30 +197,38 @@ mkdir -p "${APP_DIR}/data"
 # ---------------------------------------------------------------------------
 # 5) Python-Umgebung
 # ---------------------------------------------------------------------------
-if [[ ! -d "${APP_DIR}/.venv" ]]; then
+if [[ ! -x "${APP_DIR}/.venv/bin/python" ]] || ! "${APP_DIR}/.venv/bin/python" -c 'import sys' >/dev/null 2>&1; then
+  if [[ -e "${APP_DIR}/.venv" ]]; then
+    msg_warn "Bestehende .venv ist unbrauchbar (z. B. abgebrochener Lauf) - lege sie neu an."
+    rm -rf -- "${APP_DIR}/.venv"
+  fi
   msg_info "Erzeuge Python-venv"
   python3 -m venv "${APP_DIR}/.venv"
 fi
 
 msg_info "Installiere/aktualisiere Python-Abhaengigkeiten"
-"${APP_DIR}/.venv/bin/pip" install --quiet --upgrade pip
-"${APP_DIR}/.venv/bin/pip" install --quiet -r "${APP_DIR}/app/requirements.txt"
+if ! PIP_OUTPUT=$("${APP_DIR}/.venv/bin/pip" install --quiet -r "${APP_DIR}/app/requirements.txt" 2>&1); then
+  msg_error "pip install fehlgeschlagen:"
+  echo "${PIP_OUTPUT}"
+  exit 1
+fi
 msg_ok "Python-Abhaengigkeiten installiert"
 
 # ---------------------------------------------------------------------------
 # 6) Konfigurationsdatei (.env) - wird NUR beim allerersten Lauf angelegt,
 #    damit ein Update bestehende HA/MQTT/Telegram-Zugangsdaten nicht ueberschreibt.
-#    Das Admin-Passwort wird NICHT hier generiert: die App legt beim ersten
-#    Start selbst einen Standard-Login ('admin') in der Datenbank an, der
-#    direkt im Web-UI unter Einstellungen geaendert werden kann (siehe
-#    app/core/db.py::_seed_admin_password). WWP_SESSION_SECRET (Cookie-
-#    Signierschluessel, nicht nutzerseitig relevant) wird weiterhin hier
-#    generiert und persistiert.
+#    Das Admin-Passwort wird hier als Zufallswert generiert und der App
+#    per WWP_ADMIN_PASSWORD als Startwert uebergeben (die App seedet es
+#    beim allerersten Start in die DB, siehe
+#    app/core/db.py::_seed_admin_password). Kein hartcodiertes
+#    Default-Passwort mehr. WWP_SESSION_SECRET (Cookie-Signierschluessel,
+#    nicht nutzerseitig relevant) wird ebenfalls hier generiert.
 # ---------------------------------------------------------------------------
 ENV_JUST_CREATED=0
 if [[ ! -f "${APP_DIR}/.env" ]]; then
   msg_info "Lege Standard-Konfiguration ${APP_DIR}/.env an"
   GENERATED_SESSION_SECRET="$("${APP_DIR}/.venv/bin/python" -c 'import secrets; print(secrets.token_urlsafe(32))')"
+  GENERATED_ADMIN_PASSWORD="$("${APP_DIR}/.venv/bin/python" -c 'import secrets; print(secrets.token_urlsafe(18))')"
   cat > "${APP_DIR}/.env" <<EOF
 # WohnWohlPlus Konfiguration - bitte anpassen und danach:
 #   systemctl restart wohnwohlplus
@@ -186,11 +237,12 @@ WWP_WEB_PORT=${WEB_PORT}
 WWP_DATA_DIR=${APP_DIR}/data
 WWP_DB_PATH=${APP_DIR}/data/wohnwohlplus.db
 
-# Web-UI-Login: Standard-Passwort ist "admin" (in der Datenbank hinterlegt,
-# NICHT hier) - bitte direkt nach dem ersten Login unter Einstellungen
-# aendern. WWP_ADMIN_PASSWORD hier wird nur beim ALLERERSTEN Start als
-# abweichender Startwert beruecksichtigt, falls gesetzt.
-WWP_ADMIN_PASSWORD=
+# Web-UI-Login: Das Zufalls-Startpasswort wird bei der Installation
+# generiert, am Ende der Ausgabe angezeigt und hier als Startwert
+# gespeichert (App seedet es nur beim ALLERERSTEN Start in die DB).
+# Bitte direkt nach dem ersten Login unter Einstellungen aendern -
+# danach ist die UI-Aenderung massgeblich, dieser Wert wirkungslos.
+WWP_ADMIN_PASSWORD=${GENERATED_ADMIN_PASSWORD}
 WWP_SESSION_SECRET=${GENERATED_SESSION_SECRET}
 
 # Sensor-Backend: home_assistant | mqtt | both
@@ -235,7 +287,17 @@ chown -R "${APP_USER}:${APP_USER}" "${APP_DIR}"
 # 7) systemd-Service
 # ---------------------------------------------------------------------------
 msg_info "Richte systemd-Service ein"
+if [[ -f /etc/systemd/system/wohnwohlplus.service ]] \
+  && ! cmp -s "${APP_DIR}/systemd/wohnwohlplus.service" /etc/systemd/system/wohnwohlplus.service; then
+  cp /etc/systemd/system/wohnwohlplus.service \
+    "/etc/systemd/system/wohnwohlplus.service.bak-$(date +%Y%m%d%H%M%S)"
+  msg_warn "Bestehende systemd-Unit wurde gesichert (.bak-Zeitstempel daneben)."
+fi
 cp "${APP_DIR}/systemd/wohnwohlplus.service" /etc/systemd/system/wohnwohlplus.service
+if [[ "${APP_DIR}" != "/opt/wohnwohlplus" ]]; then
+  sed -i "s|/opt/wohnwohlplus|${APP_DIR}|g" /etc/systemd/system/wohnwohlplus.service
+  msg_info "systemd-Unit auf APP_DIR=${APP_DIR} angepasst"
+fi
 systemctl daemon-reload
 systemctl enable --quiet wohnwohlplus
 systemctl restart wohnwohlplus
@@ -259,27 +321,33 @@ fi
 msg_ok "Service laeuft (systemctl is-active: $(systemctl is-active wohnwohlplus))"
 
 msg_info "Pruefe Web-UI (HTTP-Check auf localhost:${WEB_PORT}/healthz)"
-ATTEMPTS=0
-until curl -fsS "http://127.0.0.1:${WEB_PORT}/healthz" >/dev/null 2>&1 || [[ $ATTEMPTS -ge 20 ]]; do
+HEALTH_OK=0
+for _ in $(seq 1 20); do
+  if curl -fsS "http://127.0.0.1:${WEB_PORT}/healthz" >/dev/null 2>&1; then
+    HEALTH_OK=1
+    break
+  fi
   sleep 1
-  ATTEMPTS=$((ATTEMPTS + 1))
 done
 
-if ! curl -fsS "http://127.0.0.1:${WEB_PORT}/healthz" >/dev/null 2>&1; then
+if [[ "${HEALTH_OK}" != "1" ]]; then
   msg_error "Web-UI antwortet nicht auf Port ${WEB_PORT}. Journal-Auszug:"
   journalctl -u wohnwohlplus -n 50 --no-pager || true
   exit 1
 fi
 msg_ok "Web-UI antwortet"
 
-IP_ADDR="$(hostname -I 2>/dev/null | awk '{print $1}')"
+IP_ADDR="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
 echo
 echo "############################################################"
 msg_ok "Installation abgeschlossen"
 echo "  Web-UI      : http://${IP_ADDR}:${WEB_PORT}"
 if [[ "${ENV_JUST_CREATED}" == "1" ]]; then
-  echo "  Login       : Passwort 'admin' -> bitte SOFORT unter"
-  echo "                Einstellungen -> Login-Passwort aendern"
+  echo "  Login       : Benutzer 'admin' mit dem generierten Zufallspasswort:"
+  echo "                ${GENERATED_ADMIN_PASSWORD}"
+  echo "                -> bitte SOFORT unter Einstellungen -> Login-Passwort aendern"
+elif ! grep -qE '^WWP_ADMIN_PASSWORD=.+' "${APP_DIR}/.env" 2>/dev/null; then
+  msg_warn "In der bestehenden .env ist kein WWP_ADMIN_PASSWORD gesetzt - falls das Passwort noch nie geaendert wurde, lautet es evtl. noch 'admin'. Bitte unter Einstellungen sofort aendern!"
 fi
 echo "  Konfig-Datei: ${APP_DIR}/.env  (HA/MQTT/Telegram eintragen,"
 echo "                dann: systemctl restart wohnwohlplus)"

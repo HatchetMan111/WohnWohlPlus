@@ -19,6 +19,11 @@ SyslogIdentifier=wohnwohlplus
 # Haertung, ohne den Datenzugriff im eigenen Verzeichnis zu blockieren
 NoNewPrivileges=true
 ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+LockPersonality=yes
+RestrictRealtime=yes
 ReadWritePaths=/opt/wohnwohlplus/data
 PrivateTmp=true
 
